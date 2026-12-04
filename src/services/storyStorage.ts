@@ -1,4 +1,4 @@
-import { Story, Chapter, Volume } from "../types/story";
+import { Story, Chapter, Volume, UNGROUPED_CHAPTERS_ID } from "../types/story";
 import { CreateStoryDto, UpdateStoryDto, CreateChapterDto, UpdateChapterDto, StoryFilterParams } from "../types/api";
 import { ParsedVolume } from "./documentParserService";
 import { MOCK_STORIES } from "../data/mockStories";
@@ -12,6 +12,7 @@ import {
   onSnapshot, 
   increment,
   getDoc,
+  runTransaction,
   writeBatch,
   Unsubscribe
 } from "firebase/firestore";
@@ -19,10 +20,34 @@ import {
 const STORAGE_KEY = "web_doc_truyen_stories_clean_v5";
 const BACKUP_KEY = "web_doc_truyen_stories_backup";
 const BROADCAST_CHANNEL_NAME = "web_doc_truyen_sync_channel";
+const DEFAULT_COVER_IMAGE = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80";
+const MAX_COVER_LENGTH = 250_000;
 
 function toFirestoreData(data: any): any {
   if (data === undefined) return null;
   return JSON.parse(JSON.stringify(data));
+}
+
+function getCoverImage(value?: string): string {
+  const cover = value?.trim() || DEFAULT_COVER_IMAGE;
+  if (cover.startsWith("blob:") || cover.length > MAX_COVER_LENGTH) {
+    throw new Error("Ảnh bìa không thể lưu. Hãy chọn một tệp ảnh hoặc nhập URL ảnh.");
+  }
+  return cover;
+}
+
+function findOrCreateUngroupedVolume(volumes: Volume[]): Volume {
+  const existing = volumes.find((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+  if (existing) return existing;
+
+  const ungrouped: Volume = {
+    id: UNGROUPED_CHAPTERS_ID,
+    number: volumes.length + 1,
+    title: "",
+    chapters: [],
+  };
+  volumes.push(ungrouped);
+  return ungrouped;
 }
 
 export function normalizeChapterTitle(title: string): string {
@@ -40,7 +65,58 @@ export function getChapterVolumeScope(title: string): string {
     : "";
 }
 
-export function deduplicateVolumes(volumes: Volume[]): Volume[] {
+function convertParsedVolumes(parsedVolumes: ParsedVolume[], now: string): Volume[] {
+  return parsedVolumes.map((volume, index) => {
+    const id = "vol_" + Date.now() + "_" + index + "_" + Math.random().toString(36).substring(2, 6);
+    return {
+      id,
+      number: volume.number || index + 1,
+      title: volume.title,
+      chapters: volume.chapters.map((chapter, chapterIndex) => ({
+        id: "chap_" + id.slice(4) + "_" + chapterIndex,
+        number: chapter.number || chapterIndex + 1,
+        title: chapter.title,
+        wordCount: chapter.wordCount || chapter.content?.trim().split(/\s+/).filter(Boolean).length || 0,
+        content: chapter.content || "",
+        volumeId: id,
+        volumeTitle: volume.title,
+        createdAt: now,
+        updatedAt: now,
+        isActive: true,
+      })),
+    };
+  });
+}
+
+function mergeUngroupedChapters(volumes: Volume[], incoming: Volume[]): void {
+  if (!incoming.some((vol) => vol.chapters.length > 0)) return;
+
+  const ungrouped = findOrCreateUngroupedVolume(volumes);
+  const key = (chapter: Chapter) =>
+    JSON.stringify([chapter.sourceExtraVolume || "", chapter.number, normalizeChapterTitle(chapter.title)]);
+  const existing = new Map(ungrouped.chapters.map((chapter) => [key(chapter), chapter]));
+  for (const volume of incoming) {
+    const scope = getChapterVolumeScope(volume.title);
+    for (const chapter of volume.chapters) {
+      chapter.sourceExtraVolume = scope || undefined;
+      const previous = existing.get(key(chapter));
+      if (previous) {
+        if (chapter.content) {
+          previous.content = chapter.content;
+          previous.wordCount = chapter.wordCount;
+          previous.updatedAt = chapter.updatedAt;
+        }
+      } else {
+        chapter.volumeId = ungrouped.id;
+        chapter.volumeTitle = "";
+        ungrouped.chapters.push(chapter);
+        existing.set(key(chapter), chapter);
+      }
+    }
+  }
+}
+
+export function deduplicateVolumes(volumes: Volume[], keepEmpty = false): Volume[] {
   if (!Array.isArray(volumes)) return [];
 
   const seenChapterNums = new Map<string, { volIdx: number; chapIdx: number }>();
@@ -49,6 +125,7 @@ export function deduplicateVolumes(volumes: Volume[]): Volume[] {
   const cleanedVolumes: Volume[] = [];
 
   volumes.forEach((vol) => {
+    if (vol.id === UNGROUPED_CHAPTERS_ID) return;
     const scope = getChapterVolumeScope(vol.title);
     const uniqueChapters: Chapter[] = [];
 
@@ -82,7 +159,7 @@ export function deduplicateVolumes(volumes: Volume[]): Volume[] {
       uniqueChapters.push(ch);
     });
 
-    if (uniqueChapters.length > 0 || !vol.id) {
+    if (uniqueChapters.length > 0 || !vol.id || (keepEmpty && vol.chapters?.length === 0)) {
       cleanedVolumes.push({
         ...vol,
         number: cleanedVolumes.length + 1,
@@ -91,6 +168,10 @@ export function deduplicateVolumes(volumes: Volume[]): Volume[] {
     }
   });
 
+  const ungrouped = volumes.find((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+  if (ungrouped?.chapters.length) {
+    cleanedVolumes.push({ ...ungrouped, number: cleanedVolumes.length + 1, chapters: [...ungrouped.chapters] });
+  }
   cleanedVolumes.forEach((vol) => vol.chapters.sort((a, b) => a.number - b.number));
   return cleanedVolumes;
 }
@@ -102,7 +183,7 @@ function sanitizeStory(story: any): Story | null {
     ? story.volumes.map((v: any, vIdx: number) => ({
         id: v.id || "vol_" + (vIdx + 1),
         number: typeof v.number === "number" ? v.number : vIdx + 1,
-        title: v.title || "Mục lục " + (vIdx + 1),
+        title: v.id === UNGROUPED_CHAPTERS_ID ? "" : v.title || "Mục lục " + (vIdx + 1),
         chapters: Array.isArray(v.chapters)
           ? v.chapters.map((c: any, cIdx: number) => ({
               id: c.id || "chap_" + (cIdx + 1),
@@ -111,8 +192,9 @@ function sanitizeStory(story: any): Story | null {
               wordCount: typeof c.wordCount === "number" ? c.wordCount : (c.content ? c.content.trim().split(/\s+/).length : 0),
               updatedAt: c.updatedAt || new Date().toISOString(),
               createdAt: c.createdAt || new Date().toISOString(),
-              volumeId: c.volumeId || v.id || "vol_" + (vIdx + 1),
-              volumeTitle: c.volumeTitle || v.title || "Mục lục " + (vIdx + 1),
+              volumeId: v.id || "vol_" + (vIdx + 1),
+              volumeTitle: v.id === UNGROUPED_CHAPTERS_ID ? "" : v.title || "Mục lục " + (vIdx + 1),
+              sourceExtraVolume: c.sourceExtraVolume,
               content: typeof c.content === "string" ? c.content : "",
               isActive: c.isActive !== false,
             }))
@@ -120,7 +202,7 @@ function sanitizeStory(story: any): Story | null {
       }))
     : [];
 
-  const volumes = deduplicateVolumes(rawVolumes);
+  const volumes = deduplicateVolumes(rawVolumes, true);
 
   return {
     id: String(story.id || "story_" + Date.now()),
@@ -133,9 +215,7 @@ function sanitizeStory(story: any): Story | null {
     genres: Array.isArray(story.genres) ? story.genres : ["Huyền Huyễn"],
     editorBeta: story.editorBeta,
     coverCredit: story.coverCredit,
-    coverImage:
-      story.coverImage ||
-      "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80",
+    coverImage: story.coverImage || DEFAULT_COVER_IMAGE,
     convertSource: story.convertSource,
     convertLink: story.convertLink,
     description: typeof story.description === "string" ? story.description : "",
@@ -199,7 +279,9 @@ class StoryStorageService {
       const storiesCol = collection(db, "stories");
       this.firestoreUnsub = onSnapshot(
         storiesCol,
+        { includeMetadataChanges: true },
         (snapshot) => {
+          if (snapshot.metadata.hasPendingWrites) return;
           if (!snapshot.empty) {
             const remoteStories: Story[] = [];
             snapshot.forEach((docSnap) => {
@@ -325,13 +407,23 @@ class StoryStorageService {
     }
   }
 
+  private cacheSavedStory(story: Story): void {
+    const index = this.cachedStories.findIndex((item) => item.id === story.id);
+    if (index === -1) {
+      this.cachedStories.unshift(story);
+    } else {
+      this.cachedStories[index] = story;
+    }
+    this.broadcastChange();
+  }
+
   public async saveStoryToFirestore(
     story: Story,
     onProgress?: (percent: number, msg: string) => void
   ): Promise<void> {
     try {
       const sanitized = sanitizeStory(story);
-      if (!sanitized) return;
+      if (!sanitized) throw new Error("Tiêu đề truyện không được để trống");
 
       onProgress?.(45, "Đang mã hóa dữ liệu truyện...");
 
@@ -339,7 +431,7 @@ class StoryStorageService {
       const jsonStr = JSON.stringify(firestoreData);
 
       // If document payload is larger than 600KB, split chapter contents into subcollections to prevent hitting Firestore 1MB limit
-      if (jsonStr.length > 600000) {
+      if (new TextEncoder().encode(jsonStr).byteLength > 600000) {
         onProgress?.(50, "Dung lượng dữ liệu lớn, đang chia nhỏ để lưu trữ an toàn...");
         const lightweightStory = JSON.parse(jsonStr);
         const chaptersWithContent: any[] = [];
@@ -365,12 +457,7 @@ class StoryStorageService {
           });
         });
 
-        // 1. Save lightweight TOC main doc (< 50KB)
-        onProgress?.(50, "Đang lưu mục lục chính lên máy chủ...");
-        await new Promise((r) => setTimeout(r, 20));
-        await setDoc(doc(db, "stories", story.id), lightweightStory);
-
-        // 2. Save individual chapter documents to subcollection in small batches of 50 for smooth real-time progress
+        // Save chapter text before publishing the index that points to it.
         const chunkSize = 50;
         const totalBatches = Math.ceil(chaptersWithContent.length / chunkSize);
         for (let i = 0; i < chaptersWithContent.length; i += chunkSize) {
@@ -391,6 +478,7 @@ class StoryStorageService {
           }
           await batch.commit();
         }
+        await setDoc(doc(db, "stories", story.id), toFirestoreData(lightweightStory));
         onProgress?.(98, "Đang hoàn tất kiểm tra tính toàn vẹn dữ liệu...");
         await new Promise((r) => setTimeout(r, 20));
       } else {
@@ -459,11 +547,11 @@ class StoryStorageService {
     return JSON.parse(JSON.stringify(story));
   }
 
-  public createStory(dto: CreateStoryDto): Story {
+  public async createStory(dto: CreateStoryDto): Promise<Story> {
     const now = new Date().toISOString();
     const newStory: Story = {
       id: "story_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7),
-      title: dto.title,
+      title: dto.title.trim(),
       hanVietTitle: dto.hanVietTitle,
       author: dto.author || "Chưa rõ",
       originalStatus: dto.originalStatus,
@@ -472,7 +560,7 @@ class StoryStorageService {
       genres: dto.genres || ["Huyền Huyễn"],
       editorBeta: dto.editorBeta,
       coverCredit: dto.coverCredit,
-      coverImage: dto.coverImage || "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80",
+      coverImage: getCoverImage(dto.coverImage),
       convertSource: dto.convertSource,
       convertLink: dto.convertLink,
       description: dto.description || "",
@@ -483,47 +571,34 @@ class StoryStorageService {
       favorites: 0,
       createdAt: now,
       updatedAt: now,
-      volumes: (dto as any).volumes || [
-        {
-          id: "vol_1",
-          number: 1,
-          title: "Mục lục chính",
-          chapters: [],
-        },
-      ],
+      volumes: [],
       isActive: dto.isActive !== false,
       hot: dto.hot || false,
       featured: dto.featured || false,
     };
 
-    this.cachedStories.unshift(newStory);
-    this.broadcastChange();
-
-    this.saveStoryToFirestore(newStory).catch((err) =>
-      console.error("Firestore create error:", err)
-    );
-
+    await this.saveStoryToFirestore(newStory);
+    this.cacheSavedStory(newStory);
     return newStory;
   }
 
-  public updateStory(id: string, dto: UpdateStoryDto): Story | null {
-    const index = this.cachedStories.findIndex((s) => s.id === id && !s.isDeleted);
-    if (index === -1) return null;
+  public async updateStory(id: string, dto: UpdateStoryDto): Promise<Story | null> {
+    const current = this.cachedStories.find((s) => s.id === id && !s.isDeleted);
+    if (!current) return null;
 
-    const current = this.cachedStories[index];
-    const updated: Story = {
-      ...current,
+    const changes: UpdateStoryDto & { updatedAt: string } = {
       ...dto,
       updatedAt: new Date().toISOString(),
     };
+    if (dto.coverImage !== undefined && dto.coverImage !== current.coverImage) {
+      changes.coverImage = getCoverImage(dto.coverImage);
+    }
 
-    this.cachedStories[index] = updated;
-    this.broadcastChange();
-
-    this.saveStoryToFirestore(updated).catch((err) =>
-      console.error("Firestore update error:", err)
-    );
-
+    const firestoreChanges = toFirestoreData(changes);
+    await updateDoc(doc(db, "stories", id), firestoreChanges);
+    const latest = this.cachedStories.find((s) => s.id === id && !s.isDeleted) || current;
+    const updated = { ...latest, ...firestoreChanges };
+    this.cacheSavedStory(updated);
     return updated;
   }
 
@@ -583,25 +658,23 @@ class StoryStorageService {
     return story;
   }
 
-  public addVolume(storyId: string, title: string, number?: number): Volume | null {
-    const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
+  public async addVolume(storyId: string, title: string, number?: number): Promise<Volume | null> {
+    const story = this.getStoryById(storyId, true);
     if (!story) return null;
 
+    const nextNumber = story.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID).length + 1;
     const newVolume: Volume = {
       id: "vol_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
-      number: number || story.volumes.length + 1,
-      title: title || "Mục lục " + (story.volumes.length + 1),
+      number: number || nextNumber,
+      title: title || "Mục lục " + nextNumber,
       chapters: [],
     };
 
-    story.volumes.push(newVolume);
+    const ungroupedIndex = story.volumes.findIndex((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+    story.volumes.splice(ungroupedIndex === -1 ? story.volumes.length : ungroupedIndex, 0, newVolume);
     story.updatedAt = new Date().toISOString();
-    this.broadcastChange();
-
-    this.saveStoryToFirestore(story).catch((err) =>
-      console.error("Firestore addVolume error:", err)
-    );
-
+    await this.saveStoryToFirestore(story);
+    this.cacheSavedStory(story);
     return newVolume;
   }
 
@@ -610,7 +683,7 @@ class StoryStorageService {
     if (!story) return null;
 
     const vol = story.volumes.find((v) => v.id === volumeId);
-    if (!vol) return null;
+    if (!vol || vol.id === UNGROUPED_CHAPTERS_ID) return null;
 
     vol.title = newTitle.trim() || vol.title;
     story.updatedAt = new Date().toISOString();
@@ -631,7 +704,7 @@ class StoryStorageService {
     const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
     if (!story) return false;
 
-    const idSet = new Set(volumeIds);
+    const idSet = new Set(volumeIds.filter((id) => id !== UNGROUPED_CHAPTERS_ID));
     const deletedVols = story.volumes.filter((v) => idSet.has(v.id));
     if (deletedVols.length === 0) return false;
 
@@ -668,11 +741,61 @@ class StoryStorageService {
     return this.deleteVolumes(storyId, allIds);
   }
 
+  public async ungroupVolumes(storyId: string, volumeIds: string[]): Promise<boolean> {
+    const ids = new Set(volumeIds.filter((id) => id !== UNGROUPED_CHAPTERS_ID));
+    if (!ids.size) return false;
+
+    const ref = doc(db, "stories", storyId);
+    const updated = await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      const current = snapshot.data();
+      if (!current || current.isDeleted || !Array.isArray(current.volumes)) return null;
+
+      const storedVolumes = (current.volumes as Volume[]).map((vol, index) => ({
+        ...vol,
+        id: vol.id || "vol_" + (index + 1),
+      }));
+      const removed = storedVolumes.filter((vol) => ids.has(vol.id));
+      if (!removed.length) return null;
+
+      const volumes = storedVolumes.filter((vol) => !ids.has(vol.id) && vol.id !== UNGROUPED_CHAPTERS_ID);
+      const existing = storedVolumes.find((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+      const chapters = [...(existing?.chapters || [])];
+      for (const volume of removed) {
+        const source = getChapterVolumeScope(volume.title);
+        for (const chapter of volume.chapters || []) {
+          chapters.push({
+            ...chapter,
+            sourceExtraVolume: source || undefined,
+            volumeId: UNGROUPED_CHAPTERS_ID,
+            volumeTitle: "",
+          });
+        }
+      }
+      if (chapters.length) {
+        chapters.sort((a, b) => a.number - b.number);
+        findOrCreateUngroupedVolume(volumes).chapters = chapters;
+      }
+      const changes = {
+        volumes: volumes.map((volume, index) => ({ ...volume, number: index + 1 })),
+        updatedAt: new Date().toISOString(),
+      };
+      transaction.update(ref, toFirestoreData(changes));
+      return sanitizeStory({ ...current, ...changes, id: storyId });
+    });
+
+    if (!updated) return false;
+    this.cacheSavedStory(updated);
+    return true;
+  }
+
   public reorderVolumes(storyId: string, orderedVolumeIds: string[]): boolean {
     const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
     if (!story) return false;
 
     const volumeMap = new Map(story.volumes.map((v) => [v.id, v]));
+    const ungrouped = volumeMap.get(UNGROUPED_CHAPTERS_ID);
+    volumeMap.delete(UNGROUPED_CHAPTERS_ID);
     const newVolumes: Volume[] = [];
 
     orderedVolumeIds.forEach((id, idx) => {
@@ -690,6 +813,7 @@ class StoryStorageService {
       newVolumes.push(vol);
     });
 
+    if (ungrouped) newVolumes.push({ ...ungrouped, number: newVolumes.length + 1 });
     story.volumes = newVolumes;
     story.updatedAt = new Date().toISOString();
     this.broadcastChange();
@@ -736,31 +860,41 @@ class StoryStorageService {
     return true;
   }
 
-  public createChapter(storyIdOrDto: string | CreateChapterDto, maybeDto?: CreateChapterDto): Chapter | null {
+  public async createChapter(storyIdOrDto: string | CreateChapterDto, maybeDto?: CreateChapterDto): Promise<Chapter | null> {
     const dto = typeof storyIdOrDto === "string" ? maybeDto! : storyIdOrDto;
     const storyId = typeof storyIdOrDto === "string" ? storyIdOrDto : dto.storyId;
     return this.addChapter(storyId, dto);
   }
 
-  public addChapter(storyId: string, dto: CreateChapterDto): Chapter | null {
-    const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
+  public async addChapter(storyId: string, dto: CreateChapterDto): Promise<Chapter | null> {
+    const story = this.getStoryById(storyId, true);
     if (!story) return null;
 
-    let targetVol = story.volumes.find((v) => v.id === dto.volumeId || v.title === dto.volumeTitle);
+    const requestedTitle = dto.volumeTitle?.trim();
+    let targetVol = dto.volumeId
+      ? story.volumes.find((v) => v.id === dto.volumeId)
+      : story.volumes.find((v) => requestedTitle && v.title === requestedTitle);
+    if (!dto.volumeId && !requestedTitle) {
+      targetVol = findOrCreateUngroupedVolume(story.volumes);
+    }
+    if (dto.volumeId && !targetVol) throw new Error("Không tìm thấy mục lục đã chọn");
     if (!targetVol) {
       targetVol = {
-        id: dto.volumeId || "vol_" + (story.volumes.length + 1),
-        number: story.volumes.length + 1,
-        title: dto.volumeTitle || "Mục lục " + (story.volumes.length + 1),
+        id: "vol_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
+        number: story.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID).length + 1,
+        title: requestedTitle!,
         chapters: [],
       };
-      story.volumes.push(targetVol);
+      const ungroupedIndex = story.volumes.findIndex((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+      story.volumes.splice(ungroupedIndex === -1 ? story.volumes.length : ungroupedIndex, 0, targetVol);
     }
 
     const now = new Date().toISOString();
     const newChapter: Chapter = {
       id: "chap_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7),
-      number: dto.number || targetVol.chapters.length + 1,
+      number: dto.number || story.volumes.reduce(
+        (max, vol) => vol.chapters.reduce((last, chapter) => Math.max(last, chapter.number), max), 0
+      ) + 1,
       title: dto.title,
       wordCount: dto.content ? dto.content.trim().split(/\s+/).length : 0,
       content: dto.content,
@@ -773,12 +907,8 @@ class StoryStorageService {
 
     targetVol.chapters.push(newChapter);
     story.updatedAt = now;
-    this.broadcastChange();
-
-    this.saveStoryToFirestore(story).catch((err) =>
-      console.error("Firestore addChapter error:", err)
-    );
-
+    await this.saveStoryToFirestore(story);
+    this.cacheSavedStory(story);
     return newChapter;
   }
 
@@ -993,7 +1123,8 @@ class StoryStorageService {
     storyId: string,
     parsedVolumes: ParsedVolume[],
     replaceExisting = false,
-    onProgress?: (percent: number, msg: string) => void
+    onProgress?: (percent: number, msg: string) => void,
+    withoutVolumes = false
   ): Promise<Story | null> {
     onProgress?.(5, "Đang kiểm tra thông tin truyện đích...");
     let story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
@@ -1031,32 +1162,16 @@ class StoryStorageService {
 
     const now = new Date().toISOString();
 
-    if (replaceExisting) {
-      // Ghi đè toàn bộ truyện
-      const convertedVolumes: Volume[] = parsedVolumes.map((pv, vIdx) => {
-        const volumeId = "vol_" + Date.now() + "_" + vIdx + "_" + Math.random().toString(36).substring(2, 5);
-        return {
-          id: volumeId,
-          number: pv.number || vIdx + 1,
-          title: pv.title,
-          chapters: pv.chapters.map((ch, cIdx) => ({
-            id: "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6),
-            number: ch.number || cIdx + 1,
-            title: ch.title,
-            wordCount: ch.wordCount || (ch.content ? ch.content.trim().split(/\s+/).length : 0),
-            content: ch.content || "",
-            volumeId: volumeId,
-            volumeTitle: pv.title,
-            createdAt: now,
-            updatedAt: now,
-            isActive: true,
-          })),
-        };
-      });
-      story.volumes = deduplicateVolumes(convertedVolumes);
+    story = structuredClone(story);
+    if (withoutVolumes) {
+      if (replaceExisting) story.volumes = [];
+      mergeUngroupedChapters(story.volumes, convertParsedVolumes(parsedVolumes, now));
+    } else if (replaceExisting) {
+      story.volumes = deduplicateVolumes(convertParsedVolumes(parsedVolumes, now));
     } else {
       // Gộp thông minh O(N): Pre-index để xử lý tức thì không gây nghẽn CPU
-      const currentVolumes = [...story.volumes];
+      const ungrouped = story.volumes.find((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
+      const currentVolumes = story.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID);
 
       // Pre-index existing volumes metadata for instant matching
       const existingVolMeta = currentVolumes.map((v) => {
@@ -1227,6 +1342,7 @@ class StoryStorageService {
 
       // Chạy qua bộ lọc làm sạch toàn bộ truyện (Deduplicate)
       story.volumes = deduplicateVolumes(nonEmptyVolumes);
+      if (ungrouped) story.volumes.push(ungrouped);
     }
 
     // Re-index all volumes sequentially 1..N and sort chapters in each volume
@@ -1243,72 +1359,38 @@ class StoryStorageService {
     await this.saveStoryToFirestore(story, onProgress);
 
     // Phát tín hiệu đồng bộ sau khi đã hoàn tất lưu vào Firestore
-    this.broadcastChange();
+    this.cacheSavedStory(story);
     onProgress?.(100, "Hoàn tất nạp dữ liệu!");
 
     return story;
   }
 
   public async importAsNewStory(
-    metadata: {
-      title: string;
-      author?: string;
-      genres?: string[];
-      coverImage?: string;
-      description?: string;
-      hanVietTitle?: string;
-      editorBeta?: string;
-      originalStatus?: string;
-      editStatus?: string;
-    },
+    metadata: CreateStoryDto,
     parsedVolumes: ParsedVolume[],
-    onProgress?: (percent: number, msg: string) => void
+    onProgress?: (percent: number, msg: string) => void,
+    withoutVolumes = false
   ): Promise<Story> {
     onProgress?.(10, "Đang khởi tạo truyện mới...");
-    const normalizedNewTitle = (metadata.title || "").trim().toLowerCase();
-    const existingStory = this.cachedStories.find(
-      (s) => !s.isDeleted && s.title.trim().toLowerCase() === normalizedNewTitle
-    );
-    if (existingStory) {
-      const updated = await this.importParsedVolumes(existingStory.id, parsedVolumes, false, onProgress);
-      if (updated) return updated;
-    }
 
     const now = new Date().toISOString();
     const storyId = "story_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7);
 
-    const convertedVolumes: Volume[] = parsedVolumes.map((pv, vIdx) => {
-      const volumeId = "vol_" + Date.now() + "_" + vIdx + "_" + Math.random().toString(36).substring(2, 5);
-      return {
-        id: volumeId,
-        number: pv.number || vIdx + 1,
-        title: pv.title,
-        chapters: pv.chapters.map((ch, cIdx) => ({
-          id: "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6),
-          number: ch.number || cIdx + 1,
-          title: ch.title,
-          wordCount: ch.wordCount || (ch.content ? ch.content.trim().split(/\s+/).length : 0),
-          content: ch.content || "",
-          volumeId: volumeId,
-          volumeTitle: pv.title,
-          createdAt: now,
-          updatedAt: now,
-          isActive: true,
-        })),
-      };
-    });
+    const converted = convertParsedVolumes(parsedVolumes, now);
+    const volumes: Volume[] = withoutVolumes ? [] : deduplicateVolumes(converted);
+    if (withoutVolumes) mergeUngroupedChapters(volumes, converted);
 
     const newStory: Story = {
       id: storyId,
-      title: metadata.title,
+      title: metadata.title.trim(),
       hanVietTitle: metadata.hanVietTitle,
       author: metadata.author || "Chưa rõ",
       editorBeta: metadata.editorBeta,
       originalStatus: metadata.originalStatus,
       editStatus: metadata.editStatus,
-      coverImage: metadata.coverImage || "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80",
+      coverImage: getCoverImage(metadata.coverImage),
       genres: metadata.genres || ["Huyền Huyễn"],
-      status: "Đang ra",
+      status: metadata.status || "Đang ra",
       rating: 5.0,
       ratingCount: 1,
       views: 0,
@@ -1316,18 +1398,16 @@ class StoryStorageService {
       description: metadata.description || "Truyện tự động nạp từ tệp văn bản.",
       createdAt: now,
       updatedAt: now,
-      volumes: convertedVolumes,
-      isActive: true,
+      volumes,
+      isActive: metadata.isActive !== false,
       hot: true,
       featured: false,
     };
 
-    this.cachedStories.unshift(newStory);
-
     onProgress?.(45, "Đang chuẩn bị lưu truyện mới lên máy chủ...");
     await new Promise((r) => setTimeout(r, 20));
     await this.saveStoryToFirestore(newStory, onProgress);
-    this.broadcastChange();
+    this.cacheSavedStory(newStory);
     onProgress?.(100, "Tạo truyện mới và nạp dữ liệu thành công!");
 
     return newStory;

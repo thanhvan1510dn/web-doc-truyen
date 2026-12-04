@@ -10,6 +10,7 @@ import { AdminLayout, AdminTab } from "./components/admin/AdminLayout";
 import { AdminAnalyticsView } from "./components/admin/AdminAnalyticsView";
 import { AdminStoryListView } from "./components/admin/AdminStoryListView";
 import { AdminStoryDetailView } from "./components/admin/AdminStoryDetailView";
+import { AdminPDFUploadStudio } from "./components/admin/AdminPDFUploadStudio";
 import { AdminLoginModal } from "./components/admin/AdminLoginModal";
 import { authApi, storyApi } from "./api";
 
@@ -37,9 +38,15 @@ export const AppContent: React.FC = () => {
   const [adminTab, setAdminTab] = useState<AdminTab>("dashboard");
   const [adminSelectedStoryId, setAdminSelectedStoryId] = useState<string>("");
   const [adminDetailInitialTab, setAdminDetailInitialTab] = useState<"chapters" | "pdf-upload" | "manual-upload">("chapters");
+  const openAdminStory = (storyId: string) => {
+    setAdminSelectedStoryId(storyId);
+    setAdminDetailInitialTab("chapters");
+    setAdminTab("story-details");
+  };
 
   // Stories list for user web (only active stories)
   const [stories, setStories] = useState<Story[]>([]);
+  const [storiesLoaded, setStoriesLoaded] = useState(false);
 
   // Reader Settings in localStorage
   const [readerSettings, setReaderSettings] = useLocalStorage<ReaderSettings>(
@@ -52,10 +59,8 @@ export const AppContent: React.FC = () => {
     const res = await storyApi.getStories({ includeInactive: false });
     if (res.success) {
       setStories(res.data);
-      if (!activeStoryId && res.data.length > 0) {
-        setActiveStoryId(res.data[0].id);
-      }
     }
+    setStoriesLoaded(true);
   };
 
   useEffect(() => {
@@ -97,17 +102,12 @@ export const AppContent: React.FC = () => {
   }, [readerSettings.theme]);
 
   // Active story for user view
-  const activeStory = stories.find((s) => s.id === activeStoryId) || stories[0];
+  const activeStory = stories.find((s) => s.id === activeStoryId);
 
   const handleSelectStory = (storyId: string) => {
     setActiveStoryId(storyId);
     setUserView("story-detail");
     window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const handleReadChapter = (chapterId: string) => {
-    setActiveChapterId(chapterId);
-    setUserView("reader");
   };
 
   const handleReadDirect = (storyId: string, chapterId: string) => {
@@ -175,6 +175,7 @@ export const AppContent: React.FC = () => {
 
           {adminTab === "stories" && (
             <AdminStoryListView
+              onImportNewStory={() => setAdminTab("upload")}
               onSelectStoryForUpload={(storyId) => {
                 setAdminSelectedStoryId(storyId);
                 setAdminDetailInitialTab("pdf-upload");
@@ -191,11 +192,15 @@ export const AppContent: React.FC = () => {
             />
           )}
 
+          {adminTab === "upload" && <AdminPDFUploadStudio onSuccess={openAdminStory} />}
+
           {adminTab === "story-details" && (
             <AdminStoryDetailView
-              storyId={adminSelectedStoryId || stories[0]?.id || ""}
+              key={adminSelectedStoryId}
+              storyId={adminSelectedStoryId}
               initialTab={adminDetailInitialTab}
               onBack={() => setAdminTab("stories")}
+              onOpenStory={openAdminStory}
               onReadChapterOnWeb={(storyId, chapterId) => {
                 handleOpenUserWeb(storyId, chapterId);
               }}
@@ -244,15 +249,15 @@ export const AppContent: React.FC = () => {
           <StoryDetailView
             story={activeStory}
             onBack={() => setUserView("home")}
-            onReadChapter={handleReadChapter}
+            onReadChapter={(chapterId) => handleReadDirect(activeStory.id, chapterId)}
           />
         )}
 
-        {userView === "reader" && (
-          activeStory ? (
+        {userView === "reader" && activeStory && (
             <ReaderView
+              key={activeStory.id}
               story={activeStory}
-              chapterId={activeChapterId || activeStory.volumes[0]?.chapters[0]?.id || ""}
+              chapterId={activeChapterId}
               onNavigateChapter={(chapId) => {
                 setActiveChapterId(chapId);
                 try {
@@ -267,12 +272,18 @@ export const AppContent: React.FC = () => {
               settings={readerSettings}
               onUpdateSettings={handleUpdateReaderSettings}
             />
-          ) : (
-            <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
-              <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
-              <p className="text-xs sm:text-sm font-medium opacity-60">Đang tải dữ liệu truyện...</p>
-            </div>
-          )
+        )}
+        {userView !== "home" && !activeStory && (
+          <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <p className="text-sm font-medium">
+              {storiesLoaded ? "Không tìm thấy truyện này." : "Đang tải dữ liệu truyện..."}
+            </p>
+            {storiesLoaded && (
+              <button type="button" className="text-sm underline" onClick={() => setUserView("home")}>
+                Về trang chủ
+              </button>
+            )}
+          </div>
         )}
       </div>
 

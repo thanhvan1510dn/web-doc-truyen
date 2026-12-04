@@ -27,7 +27,7 @@ export const ReaderFooter: React.FC<ReaderFooterProps> = ({
 }) => {
   // Collect all chapters flat
   const allChapters = story.volumes.flatMap((v) =>
-    v.chapters.map((c) => ({
+    v.chapters.filter((c) => c.isActive !== false).map((c) => ({
       id: c.id,
       number: c.number,
       title: c.title,

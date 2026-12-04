@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Upload, Image } from "lucide-react";
 import { Story, StoryStatus } from "../../types/story";
+import { CreateStoryDto } from "../../types/api";
+import { prepareStoryCover } from "../../utils/storyCover";
 import { storyApi } from "../../api";
 import { useToast } from "../common/Toast";
 
@@ -45,8 +47,13 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
   const [hot, setHot] = useState(false);
   const [featured, setFeatured] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [preparingCover, setPreparingCover] = useState(false);
+  const coverRequest = useRef(0);
+  const editedStoryId = storyToEdit?.id;
 
   useEffect(() => {
+    coverRequest.current += 1;
+    setPreparingCover(false);
     if (storyToEdit) {
       setTitle(storyToEdit.title || "");
       setHanVietTitle(storyToEdit.hanVietTitle || "");
@@ -84,25 +91,24 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
       setHot(false);
       setFeatured(false);
     }
-  }, [storyToEdit, isOpen]);
+  }, [editedStoryId, isOpen]);
 
   if (!isOpen) return null;
 
   // Handle Cover Image Upload from file
-  const handleCoverUpload = (file: File) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Vui lòng chọn tệp hình ảnh");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (e.target?.result) {
-        setCoverImage(e.target.result as string);
-        toast.success("Đã tải ảnh bìa lên thành công!");
+  const handleCoverUpload = async (file: File) => {
+    const request = ++coverRequest.current;
+    setPreparingCover(true);
+    try {
+      const cover = await prepareStoryCover(file);
+      if (request === coverRequest.current) setCoverImage(cover);
+    } catch (error) {
+      if (request === coverRequest.current) {
+        toast.error(error instanceof Error ? error.message : "Không thể đọc ảnh bìa");
       }
-    };
-    reader.readAsDataURL(file);
+    } finally {
+      if (request === coverRequest.current) setPreparingCover(false);
+    }
   };
 
   const handleAddGenreTag = (tag: string) => {
@@ -118,6 +124,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || preparingCover) return;
     if (!title.trim()) {
       toast.error("Vui lòng nhập tên truyện");
       return;
@@ -130,7 +137,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
 
     setLoading(true);
 
-    const storyData: Partial<Story> = {
+    const storyData: CreateStoryDto = {
       title: title.trim(),
       hanVietTitle: hanVietTitle.trim(),
       author: author.trim() || "Chưa rõ",
@@ -160,10 +167,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
           toast.error(res.error || "Không thể cập nhật truyện");
         }
       } else {
-        const res = await storyApi.createStory({
-          ...storyData,
-          volumes: [],
-        } as any);
+        const res = await storyApi.createStory(storyData);
         if (res.success) {
           toast.success("Tạo truyện mới thành công!");
           onSuccess();
@@ -210,7 +214,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
                 Bìa truyện
               </label>
               <div 
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => !loading && !preparingCover && fileInputRef.current?.click()}
                 className="group relative w-full h-56 rounded-xl border-2 border-dashed border-zinc-200 hover:border-zinc-400 bg-zinc-50 flex flex-col items-center justify-center cursor-pointer overflow-hidden transition-all shadow-sm"
               >
                 {coverImage ? (
@@ -237,11 +241,12 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                disabled={loading || preparingCover}
                 className="hidden"
                 onChange={(e) => {
-                  if (e.target.files && e.target.files[0]) {
-                    handleCoverUpload(e.target.files[0]);
-                  }
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (file) void handleCoverUpload(file);
                 }}
               />
 
@@ -471,10 +476,10 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || preparingCover}
               className="px-6 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
             >
-              {loading ? "Đang lưu..." : isEditing ? "Lưu thay đổi" : "Tạo truyện"}
+              {preparingCover ? "Đang xử lý ảnh..." : loading ? "Đang lưu..." : isEditing ? "Lưu thay đổi" : "Tạo truyện"}
             </button>
           </div>
         </form>

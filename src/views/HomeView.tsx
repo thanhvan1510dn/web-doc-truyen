@@ -73,7 +73,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-800 bg-white dark:bg-slate-800/90 rounded-2xl border border-gray-200/80 dark:border-slate-800 shadow-sm overflow-hidden transition-colors">
             {filteredStories.map((story) => {
-              const firstChapter = story.volumes.flatMap((v) => v.chapters).find((c) => c.isActive !== false) || story.volumes[0]?.chapters[0];
+              const firstChapter = story.volumes.flatMap((v) => v.chapters).find((c) => c.isActive !== false);
 
               return (
                 <div

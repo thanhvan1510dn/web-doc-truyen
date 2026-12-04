@@ -1,6 +1,6 @@
 import React from 'react';
 import { Star, Eye, Bookmark, BookOpen, Layers, Clock, ArrowRight } from 'lucide-react';
-import { Story } from '../../types/story';
+import { Story, UNGROUPED_CHAPTERS_ID } from '../../types/story';
 import { formatNumber, getTotalChapters } from '../../utils/format';
 
 interface StoryCardListProps {
@@ -96,7 +96,7 @@ export const StoryCardList: React.FC<StoryCardListProps> = ({
             </div>
             <div className="flex items-center gap-1">
               <Layers className="w-3.5 h-3.5" />
-              <span>{story.volumes.length} quyển</span>
+              <span>{story.volumes.filter((volume) => volume.id !== UNGROUPED_CHAPTERS_ID).length} quyển</span>
             </div>
             <div className="flex items-center gap-1">
               <BookOpen className="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Volume } from '../../types/story';
+import { Volume, UNGROUPED_CHAPTERS_ID } from '../../types/story';
 import { Search, Plus, Minus, BookOpen, ArrowUpDown, X } from 'lucide-react';
 
 interface VolumeListProps {
@@ -67,7 +67,7 @@ export const VolumeList: React.FC<VolumeListProps> = ({
         <div className="flex items-center gap-2">
           <BookOpen className="w-5 h-5 opacity-80" />
           <h2 className="font-bold text-base sm:text-lg text-gray-900 dark:text-slate-100">
-            Mục lục
+            {volumes.some((volume) => volume.id !== UNGROUPED_CHAPTERS_ID) ? "Mục lục" : "Danh sách chương"}
           </h2>
         </div>
 
@@ -116,12 +116,13 @@ export const VolumeList: React.FC<VolumeListProps> = ({
               return null;
             }
 
-            const isExpanded = !!searchChapterQuery || !!expandedVolumeIds[volume.id];
+            const isUngrouped = volume.id === UNGROUPED_CHAPTERS_ID;
+            const isExpanded = isUngrouped || !!searchChapterQuery || !!expandedVolumeIds[volume.id];
 
             return (
               <div key={volume.id} className="py-1">
                 {/* Compact Volume Header (Borderless & Flat) */}
-                <div
+                {!isUngrouped && <div
                   onClick={() => toggleVolume(volume.id)}
                   className="flex items-center justify-between py-2.5 px-2 rounded-lg cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors select-none group"
                 >
@@ -141,11 +142,11 @@ export const VolumeList: React.FC<VolumeListProps> = ({
                       <Plus className="w-3.5 h-3.5" />
                     )}
                   </div>
-                </div>
+                </div>}
 
                 {/* Chapters List */}
                 {isExpanded && (
-                  <div className="pl-3 sm:pl-4 py-1 space-y-0.5 border-l-2 border-zinc-200/70 dark:border-zinc-800 ml-3 my-1">
+                  <div className={isUngrouped ? "py-1 space-y-0.5" : "pl-3 sm:pl-4 py-1 space-y-0.5 border-l-2 border-zinc-200/70 dark:border-zinc-800 ml-3 my-1"}>
                     {volume.filteredChapters.map((chapter) => (
                       <div
                         key={chapter.id}

@@ -4,7 +4,8 @@ import {
   Plus, X, Edit3, Check, Scissors, Trash2, Sparkles, AlertCircle, ArrowRight
 } from "lucide-react";
 import { storyApi } from "../../api";
-import { Story, StoryGenre } from "../../types/story";
+import { Story, StoryGenre, UNGROUPED_CHAPTERS_ID } from "../../types/story";
+import { prepareStoryCover } from "../../utils/storyCover";
 import { documentParserService, DocumentParseResult, ParsedVolume } from "../../services/documentParserService";
 import { getChapterVolumeScope } from "../../services/storyStorage";
 import { useToast } from "../common/Toast";
@@ -190,6 +191,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
   const [targetMode, setTargetMode] = useState<"new" | "existing">(storyId ? "existing" : "new");
   const [selectedStoryId, setSelectedStoryId] = useState<string>(storyId || "");
   const [replaceExisting, setReplaceExisting] = useState(false);
+  const [keepVolumes, setKeepVolumes] = useState(false);
 
   // New Story Form (khi không có storyId)
   const [newStoryTitle, setNewStoryTitle] = useState("");
@@ -199,6 +201,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80"
   );
   const [newStoryDesc, setNewStoryDesc] = useState("");
+  const [preparingCover, setPreparingCover] = useState(false);
+  const [savedStoryId, setSavedStoryId] = useState("");
 
   const [expandedVolIds, setExpandedVolIds] = useState<Record<number, boolean>>({});
   const [allExpanded, setAllExpanded] = useState(false);
@@ -225,12 +229,6 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     const res = await storyApi.getStories({ includeInactive: true });
     if (res.success) {
       setStories(res.data);
-      if (storyId) {
-        setSelectedStoryId(storyId);
-        setTargetMode("existing");
-      } else if (res.data.length > 0 && !selectedStoryId) {
-        setSelectedStoryId(res.data[0].id);
-      }
     }
   };
 
@@ -241,6 +239,17 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
       setTargetMode("existing");
     }
   }, [storyId]);
+
+  const handleNewStoryCover = async (file: File) => {
+    setPreparingCover(true);
+    try {
+      setNewStoryCover(await prepareStoryCover(file));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể đọc ảnh bìa");
+    } finally {
+      setPreparingCover(false);
+    }
+  };
 
   // Làm giàu tên vị diện từ tiêu đề các chương con
   const enrichVolumes = (
@@ -530,99 +539,62 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
   };
 
   const handleConfirmImport = async () => {
-    if (!parseResult || parseResult.volumes.length === 0) { toast.error("Chưa có dữ liệu chương"); return; }
+    if (isSaving || preparingCover) return;
+    if (!parseResult || parseResult.totalChapters === 0) {
+      toast.error("Chưa có dữ liệu chương");
+      return;
+    }
+    if (targetMode === "new" && !newStoryTitle.trim()) {
+      toast.error("Vui lòng nhập tên truyện");
+      return;
+    }
+    if (targetMode === "existing" && !selectedStoryId) {
+      toast.error("Vui lòng chọn truyện đích");
+      return;
+    }
+
     setIsSaving(true);
+    setSavedStoryId("");
     setSavingProgress({
       active: true,
       percent: 10,
       message: "Đang chuẩn bị nạp dữ liệu vào hệ thống...",
       isSuccess: false,
-      totalVolumes: parseResult.totalVolumes,
+      totalVolumes: keepVolumes ? parseResult.totalVolumes : 0,
       totalChapters: parseResult.totalChapters,
     });
 
-    // Nhả event loop 60ms để React commit & trình duyệt repaint giao diện tiến trình ngay tức thì!
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
     const onProgress = (percent: number, message: string) => {
-      setSavingProgress((prev) => ({
-        ...prev,
-        percent,
-        message,
-      }));
+      setSavingProgress((prev) => ({ ...prev, percent, message }));
     };
 
     try {
-      if (targetMode === "new") {
-        if (!newStoryTitle.trim()) {
-          toast.error("Vui lòng nhập tên truyện");
-          setIsSaving(false);
-          setSavingProgress((prev) => ({ ...prev, active: false }));
-          return;
-        }
-        const res = await storyApi.importAsNewStory(
-          {
-            title: newStoryTitle.trim(),
-            author: newStoryAuthor.trim() || "Chưa rõ",
-            coverImage: newStoryCover,
-            genres: [newStoryGenre],
-            status: "Đang ra",
-            description: newStoryDesc.trim() || `Tác phẩm gồm ${parseResult.totalVolumes} Mục lục.`,
-            isActive: true,
-          },
-          parseResult.volumes,
-          onProgress
-        );
-        if (res.success) {
-          setSavingProgress((prev) => ({
-            ...prev,
-            percent: 100,
-            message: `Tạo truyện và nạp thành công ${parseResult.totalVolumes} Mục lục!`,
-            isSuccess: true,
-          }));
-          setTimeout(() => {
-            setSavingProgress((prev) => ({ ...prev, active: false }));
-            toast.success("Đã lưu truyện " + res.data.title + " thành công!");
-            if (onSuccess) onSuccess(res.data.id);
-          }, 1800);
-        } else {
-          setSavingProgress((prev) => ({ ...prev, active: false }));
-          toast.error(res.error || "Không thể nạp truyện");
-        }
-      } else {
-        const targetStoryId = selectedStoryId || storyId || (stories.length > 0 ? stories[0].id : "");
-        if (!targetStoryId) {
-          toast.error("Vui lòng chọn truyện đích");
-          setIsSaving(false);
-          setSavingProgress((prev) => ({ ...prev, active: false }));
-          return;
-        }
-        const res = await storyApi.importParsedVolumes(
-          targetStoryId,
-          parseResult.volumes,
-          replaceExisting,
-          onProgress
-        );
-        if (res.success) {
-          setSavingProgress((prev) => ({
-            ...prev,
-            percent: 100,
-            message: `Nạp thành công ${parseResult.totalVolumes} Mục lục (${parseResult.totalChapters} chương)!`,
-            isSuccess: true,
-          }));
-          setTimeout(() => {
-            setSavingProgress((prev) => ({ ...prev, active: false }));
-            toast.success(`Đã nạp ${parseResult.totalVolumes} Mục lục vào truyện thành công!`);
-            if (onSuccess) onSuccess(targetStoryId);
-          }, 1800);
-        } else {
-          setSavingProgress((prev) => ({ ...prev, active: false }));
-          toast.error(res.error || "Không thể nạp dữ liệu");
-        }
-      }
-    } catch (err: any) {
+      const result = targetMode === "new"
+        ? await storyApi.importAsNewStory({
+          title: newStoryTitle.trim(),
+          author: newStoryAuthor.trim() || "Chưa rõ",
+          coverImage: newStoryCover,
+          genres: [newStoryGenre],
+          status: "Đang ra",
+          description: newStoryDesc.trim(),
+          isActive: true,
+        }, parseResult.volumes, onProgress, !keepVolumes)
+        : await storyApi.importParsedVolumes(selectedStoryId, parseResult.volumes, replaceExisting, onProgress, !keepVolumes);
+
+      if (!result.success) throw new Error(result.error || "Không thể nạp dữ liệu");
+
+      setSavedStoryId(result.data.id);
+      setSavingProgress((prev) => ({
+        ...prev,
+        active: false,
+        percent: 100,
+        message: "Đã lưu vào " + result.data.title,
+        isSuccess: true,
+      }));
+      toast.success("Đã lưu truyện " + result.data.title);
+    } catch (error) {
       setSavingProgress((prev) => ({ ...prev, active: false }));
-      toast.error(err.message || "Có lỗi xảy ra khi lưu");
+      toast.error(error instanceof Error ? error.message : "Có lỗi xảy ra khi lưu");
     } finally {
       setIsSaving(false);
     }
@@ -943,9 +915,21 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                 <label className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Ảnh bìa (URL)</label>
                 <input
                   type="text"
-                  value={newStoryCover}
+                  value={newStoryCover.startsWith("data:") ? "" : newStoryCover}
                   onChange={(e) => setNewStoryCover(e.target.value)}
+                  placeholder={newStoryCover.startsWith("data:") ? "Đã chọn tệp ảnh" : "URL ảnh bìa"}
                   className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs"
+                />
+                <input
+                  aria-label="Tệp ảnh bìa"
+                  type="file"
+                  accept="image/*"
+                  disabled={preparingCover || isSaving}
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0];
+                    if (file) void handleNewStoryCover(file);
+                  }}
+                  className="mt-1 w-full text-xs"
                 />
               </div>
             </div>
@@ -956,12 +940,17 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                 onChange={(e) => setSelectedStoryId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs font-medium"
               >
+                <option value="">Chọn truyện</option>
                 {stories.map((s) => (
-                  <option key={s.id} value={s.id}>{s.title} ({s.volumes.length} mục lục)</option>
+                  <option key={s.id} value={s.id}>{s.title} ({s.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID).length} mục lục)</option>
                 ))}
               </select>
             </div>
           )}
+          <label className="mt-3 flex items-center gap-2 text-xs font-medium">
+            <input type="checkbox" checked={keepVolumes} onChange={(e) => setKeepVolumes(e.target.checked)} />
+            Xếp chương theo mục lục trích xuất từ tệp
+          </label>
         </div>
       )}
 
@@ -1175,8 +1164,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                         <div className="font-bold text-sm flex items-center gap-2">
                           <span className={savingProgress.isSuccess ? "text-emerald-400" : "text-white"}>
                             {savingProgress.isSuccess
-                              ? `Nạp thành công ${parseResult.totalVolumes} Mục lục!`
-                              : `Đang nạp ${parseResult.totalVolumes} Mục lục (${parseResult.totalChapters} chương)...`}
+                              ? `Đã nạp ${parseResult.totalChapters} chương`
+                              : `Đang nạp ${parseResult.totalChapters} chương...`}
                           </span>
                         </div>
                         <p className="text-emerald-400/90 text-xs mt-0.5 truncate font-medium">
@@ -1186,10 +1175,11 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                     ) : (
                       <div>
                         <div className="font-bold text-sm text-white">
-                          Xác nhận nạp {parseResult.totalVolumes} Mục lục ({parseResult.totalChapters} chương)
+                          Xác nhận nạp {parseResult.totalChapters} chương
+                          {keepVolumes && ` vào ${parseResult.totalVolumes} mục lục`}
                         </div>
                         <p className="text-zinc-400 text-xs mt-0.5 truncate">
-                          {targetMode === "new" && !selectedStoryId && !storyId ? (
+                          {targetMode === "new" ? (
                             "Tạo truyện mới trên hệ thống"
                           ) : !replaceExisting ? (
                             `Chế độ: Gộp & Cập nhật nội dung mới vào "${currentStoryObj?.title || "truyện"}"`
@@ -1220,13 +1210,10 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                   {savingProgress.isSuccess ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        const targetStoryId = selectedStoryId || storyId || (stories.length > 0 ? stories[0].id : "");
-                        if (onSuccess) onSuccess(targetStoryId);
-                      }}
+                      onClick={() => onSuccess?.(savedStoryId)}
                       className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-emerald-500/30 animate-in zoom-in-95 cursor-pointer"
                     >
-                      <Check className="w-4 h-4 stroke-[3]" /> Xem Mục Lục &rarr;
+                      <Check className="w-4 h-4 stroke-[3]" /> Xem truyện &rarr;
                     </button>
                   ) : isSaving ? (
                     <div className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-emerald-500/40 text-emerald-300 font-bold text-xs uppercase tracking-wider flex items-center gap-2 shadow-inner">
@@ -1237,7 +1224,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                     <button
                       type="button"
                       onClick={handleConfirmImport}
-                      disabled={isSaving}
+                      disabled={isSaving || preparingCover}
                       className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 flex-shrink-0 cursor-pointer"
                     >
                       <ArrowRight className="w-4 h-4" /> Xác nhận nạp vào truyện

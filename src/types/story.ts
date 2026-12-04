@@ -1,3 +1,6 @@
+// Storage group for chapters that have no visible table-of-contents section.
+export const UNGROUPED_CHAPTERS_ID = "__ungrouped_chapters__";
+
 export interface Chapter {
   id: string;
   number: number;
@@ -7,6 +10,7 @@ export interface Chapter {
   createdAt?: string;
   volumeId: string;
   volumeTitle: string;
+  sourceExtraVolume?: string;
   content: string;
   isActive?: boolean;
 }

@@ -4,7 +4,7 @@ import {
   BookOpen, ExternalLink, AlertTriangle, RefreshCw,
   GripVertical, ChevronUp, ChevronDown, Check, FolderPlus
 } from "lucide-react";
-import { Chapter, Story, Volume } from "../../types/story";
+import { Chapter, Story, Volume, UNGROUPED_CHAPTERS_ID } from "../../types/story";
 import { storyApi } from "../../api";
 import { useToast } from "../common/Toast";
 import { AdminPDFUploadStudio } from "./AdminPDFUploadStudio";
@@ -16,6 +16,7 @@ interface AdminStoryDetailViewProps {
   initialTab?: "chapters" | "pdf-upload" | "manual-upload";
   onBack: () => void;
   onReadChapterOnWeb?: (storyId: string, chapterId: string) => void;
+  onOpenStory: (storyId: string) => void;
 }
 
 export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
@@ -23,6 +24,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   initialTab = "chapters",
   onBack,
   onReadChapterOnWeb,
+  onOpenStory,
 }) => {
   const toast = useToast();
   const [story, setStory] = useState<Story | null>(null);
@@ -66,13 +68,12 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   const [showDeleteBulkModal, setShowDeleteBulkModal] = useState(false);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
+  const namedVolumes = story?.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID) || [];
 
   const loadStory = async (showLoading = true) => {
     if (showLoading) setLoading(true);
     const res = await storyApi.getStoryById(storyId, true);
-    if (res.success && res.data) {
-      setStory({ ...res.data });
-    }
+    setStory(res.success ? res.data : null);
     if (showLoading) setLoading(false);
   };
 
@@ -88,7 +89,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   const toggleVolCollapse = (volId: string) => {
     setExpandedVolIds((prev) => ({
       ...prev,
-      [volId]: !prev[volId],
+      [volId]: !(prev[volId] ?? volId === UNGROUPED_CHAPTERS_ID),
     }));
   };
 
@@ -185,10 +186,30 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
   const toggleSelectAllVolumes = () => {
     if (!story) return;
-    if (selectedVolIds.size === story.volumes.length) {
+    if (selectedVolIds.size === namedVolumes.length) {
       setSelectedVolIds(new Set());
     } else {
-      setSelectedVolIds(new Set(story.volumes.map((v) => v.id)));
+      setSelectedVolIds(new Set(namedVolumes.map((v) => v.id)));
+    }
+  };
+
+  const handleUngroupVolumes = async (volumeIds: string[]) => {
+    setIsDeletingBulk(true);
+    try {
+      const result = await storyApi.ungroupVolumes(storyId, volumeIds);
+      if (!result.success) {
+        toast.error(result.error || "Không thể bỏ mục lục");
+        return;
+      }
+      setDeleteVolumeTarget(null);
+      setShowDeleteBulkModal(false);
+      setShowDeleteAllModal(false);
+      setSelectedVolIds(new Set());
+      setExpandedVolIds((previous) => ({ ...previous, [UNGROUPED_CHAPTERS_ID]: true }));
+      toast.success("Đã bỏ mục lục và giữ lại các chương");
+      await loadStory(false);
+    } finally {
+      setIsDeletingBulk(false);
     }
   };
 
@@ -214,10 +235,10 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   };
 
   const handleDeleteAllVolumes = async () => {
-    if (!story || story.volumes.length === 0) return;
+    if (!story || namedVolumes.length === 0) return;
     setIsDeletingBulk(true);
     try {
-      const count = story.volumes.length;
+      const count = namedVolumes.length;
       const res = await storyApi.deleteAllVolumes(storyId);
       if (res.success) {
         toast.success(`Đã xoá thành công tất cả ${count} mục lục`);
@@ -264,7 +285,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   // Move Volume via Up/Down buttons
   const handleMoveVolume = async (fromIdx: number, toIdx: number, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!story || toIdx < 0 || toIdx >= story.volumes.length || fromIdx === toIdx) return;
+    if (!story || toIdx < 0 || toIdx >= namedVolumes.length || fromIdx === toIdx) return;
     const newVolumes = [...story.volumes];
     const [movedVol] = newVolumes.splice(fromIdx, 1);
     newVolumes.splice(toIdx, 0, movedVol);
@@ -379,7 +400,8 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   if (loading || !story) {
     return (
       <div className="py-20 text-center text-zinc-400">
-        <p className="text-sm">Đang tải thông tin truyện...</p>
+        <p className="text-sm">{loading ? "Đang tải thông tin truyện..." : "Không tìm thấy truyện"}</p>
+        {!loading && <button type="button" onClick={onBack} className="mt-3 underline">Quay lại danh sách truyện</button>}
       </div>
     );
   }
@@ -407,7 +429,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                 : "text-zinc-500 hover:text-zinc-900"
             )}
           >
-            <span>Mục lục ({story.volumes.length})</span>
+            <span>Chương truyện ({namedVolumes.length} mục lục)</span>
           </button>
 
           <button
@@ -565,13 +587,12 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
         <div className="p-5 rounded-2xl bg-white border border-zinc-200 shadow-sm">
           <AdminPDFUploadStudio
             storyId={story.id}
-            onSuccess={async (updatedStoryId) => {
-              const res = await storyApi.getStoryById(updatedStoryId || story.id, true);
-              if (res.success && res.data) {
-                setStory({ ...res.data });
-              } else {
-                await loadStory();
+            onSuccess={(updatedStoryId) => {
+              if (updatedStoryId !== storyId) {
+                onOpenStory(updatedStoryId);
+                return;
               }
+              void loadStory(false);
               setActiveSubTab("chapters");
             }}
           />
@@ -583,8 +604,12 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
           <AdminChapterUploadView
             initialStoryId={story.id}
             onBack={() => setActiveSubTab("chapters")}
-            onSuccess={() => {
-              loadStory();
+            onSuccess={(updatedStoryId) => {
+              if (updatedStoryId !== storyId) {
+                onOpenStory(updatedStoryId);
+                return;
+              }
+              void loadStory(false);
               setActiveSubTab("chapters");
             }}
           />
@@ -596,7 +621,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-1 border-b border-zinc-100">
             <div>
               <h3 className="font-bold text-base text-zinc-900">
-                Mục lục tác phẩm
+                Chương truyện
               </h3>
               <p className="text-xs text-zinc-500 font-medium mt-0.5">
                 Kéo thả biểu tượng <b>⠿</b> hoặc bấm mũi tên <b>↑ ↓</b> để thay đổi thứ tự hiển thị.
@@ -607,7 +632,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const allExpanded = story.volumes.every((v) => expandedVolIds[v.id]);
+                  const allExpanded = story.volumes.every((v) => expandedVolIds[v.id] ?? v.id === UNGROUPED_CHAPTERS_ID);
                   const newState: Record<string, boolean> = {};
                   story.volumes.forEach((v) => {
                     newState[v.id] = !allExpanded;
@@ -616,7 +641,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                 }}
                 className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold shadow-sm transition-all"
               >
-                {story.volumes.every((v) => expandedVolIds[v.id]) ? "Thu gọn tất cả" : "Mở rộng tất cả"}
+                {story.volumes.every((v) => expandedVolIds[v.id] ?? v.id === UNGROUPED_CHAPTERS_ID) ? "Thu gọn tất cả" : "Mở rộng tất cả"}
               </button>
 
               <button
@@ -671,15 +696,15 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
           )}
 
           {/* Bulk Selection and Batch Action Bar */}
-          {story.volumes.length > 0 && (
+          {namedVolumes.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs">
               <label className="flex items-center gap-2 cursor-pointer select-none font-medium text-zinc-700">
                 <input
                   type="checkbox"
-                  checked={selectedVolIds.size > 0 && selectedVolIds.size === story.volumes.length}
+                  checked={selectedVolIds.size > 0 && selectedVolIds.size === namedVolumes.length}
                   ref={(el) => {
                     if (el) {
-                      el.indeterminate = selectedVolIds.size > 0 && selectedVolIds.size < story.volumes.length;
+                      el.indeterminate = selectedVolIds.size > 0 && selectedVolIds.size < namedVolumes.length;
                     }
                   }}
                   onChange={toggleSelectAllVolumes}
@@ -687,8 +712,8 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                 />
                 <span>
                   {selectedVolIds.size > 0
-                    ? `Đã chọn ${selectedVolIds.size} / ${story.volumes.length} mục lục`
-                    : `Chọn tất cả (${story.volumes.length} mục lục)`}
+                    ? `Đã chọn ${selectedVolIds.size} / ${namedVolumes.length} mục lục`
+                    : `Chọn tất cả (${namedVolumes.length} mục lục)`}
                 </span>
               </label>
 
@@ -743,7 +768,8 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
           ) : (
             <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80 pt-1">
               {story.volumes.map((volume, vIdx) => {
-                const isExpanded = !!expandedVolIds[volume.id];
+                const isUngrouped = volume.id === UNGROUPED_CHAPTERS_ID;
+                const isExpanded = expandedVolIds[volume.id] ?? isUngrouped;
                 const isBeingDragged = draggedVolIdx === vIdx;
                 const isOver = dragOverVolIdx === vIdx && draggedVolIdx !== vIdx;
 
@@ -752,7 +778,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                     key={volume.id || vIdx}
                     onDragOver={(e) => {
                       e.preventDefault();
-                      if (draggedVolIdx !== null && dragOverVolIdx !== vIdx) {
+                      if (!isUngrouped && draggedVolIdx !== null && dragOverVolIdx !== vIdx) {
                         setDragOverVolIdx(vIdx);
                       }
                     }}
@@ -763,7 +789,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      handleDropVolume(vIdx);
+                      if (!isUngrouped) handleDropVolume(vIdx);
                     }}
                     className={`py-1.5 transition-all duration-150 ${
                       selectedVolIds.has(volume.id)
@@ -783,6 +809,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                       className="p-2 sm:px-2.5 rounded-xl flex items-center justify-between cursor-pointer select-none hover:bg-zinc-100/70 transition-colors group/vol"
                     >
                       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 mr-2">
+                        {!isUngrouped && <>
                         {/* Checkbox multi-select */}
                         <input
                           type="checkbox"
@@ -819,6 +846,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                         <span className="text-[11px] font-semibold text-zinc-400 flex-shrink-0">
                           #{vIdx + 1}
                         </span>
+                        </>}
 
                         {/* Volume Title (Inline Edit support) */}
                         {editingVolId === volume.id ? (
@@ -856,25 +884,26 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                         ) : (
                           <div className="flex items-center gap-1.5 min-w-0">
                             <h4 className="font-semibold text-xs sm:text-sm text-zinc-900 group-hover/vol:text-black transition-colors truncate">
-                              {volume.title || `Mục lục ${vIdx + 1}`}
+                              {isUngrouped ? "Chương chưa xếp mục lục" : volume.title}
                             </h4>
                             <span className="text-[11px] font-normal text-zinc-400 flex-shrink-0">
                               ({volume.chapters.length})
                             </span>
-                            <button
+                            {!isUngrouped && <button
                               type="button"
                               onClick={(e) => handleStartEditVolume(volume, e)}
                               className="p-1 rounded text-zinc-400 hover:text-zinc-900 opacity-0 group-hover/vol:opacity-100 transition-opacity"
                               title="Đổi tên Mục lục"
                             >
                               <Edit className="w-3 h-3" />
-                            </button>
+                            </button>}
                           </div>
                         )}
                       </div>
 
                       {/* Action buttons on Volume Header */}
                       <div className="flex items-center gap-1 sm:gap-1.5 text-xs text-zinc-500 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {!isUngrouped && <>
                         {/* Move Up / Down Buttons */}
                         <div className="flex items-center opacity-0 group-hover/vol:opacity-100 transition-opacity">
                           <button
@@ -888,7 +917,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            disabled={vIdx === story.volumes.length - 1}
+                            disabled={vIdx === namedVolumes.length - 1}
                             onClick={(e) => handleMoveVolume(vIdx, vIdx + 1, e)}
                             className="p-1 rounded hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 disabled:opacity-10 disabled:hover:bg-transparent"
                             title="Di chuyển xuống dưới"
@@ -904,11 +933,13 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                             e.stopPropagation();
                             setDeleteVolumeTarget(volume);
                           }}
-                          className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover/vol:opacity-100 transition-opacity"
-                          title="Xoá cả mục lục này"
+                          className="p-1 rounded text-zinc-500 hover:text-rose-600 hover:bg-rose-50"
+                          title="Bỏ mục lục hoặc xoá cả chương"
+                          aria-label="Xử lý mục lục"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                        </>}
 
                         {/* Toggle Expand Icon */}
                         <span 
@@ -1211,16 +1242,17 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
             <div className="text-center space-y-1">
               <h3 className="text-sm font-bold text-zinc-900">
-                Xác nhận xoá toàn bộ mục lục?
+                Xử lý mục lục
               </h3>
               <p className="text-xs text-zinc-500">
-                Bạn có chắc muốn xoá mục lục <strong>"{deleteVolumeTarget.title}"</strong> bao gồm <strong>{deleteVolumeTarget.chapters.length} chương</strong> thuộc mục lục này?
+                Mục lục <strong>{deleteVolumeTarget.title}</strong> có <strong>{deleteVolumeTarget.chapters.length} chương</strong>. Bạn có thể giữ lại các chương hoặc xóa cả nội dung.
               </p>
             </div>
 
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
+                disabled={isDeletingBulk}
                 onClick={() => setDeleteVolumeTarget(null)}
                 className="flex-1 py-2 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
               >
@@ -1228,10 +1260,19 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               </button>
               <button
                 type="button"
+                disabled={isDeletingBulk}
+                onClick={() => handleUngroupVolumes([deleteVolumeTarget.id])}
+                className="flex-1 py-2 px-2 rounded-xl bg-zinc-900 hover:bg-black text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Bỏ mục lục, giữ chương
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingBulk}
                 onClick={handleDeleteVolume}
                 className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm"
               >
-                Xoá cả mục lục
+                Xoá cả chương
               </button>
             </div>
           </div>
@@ -1248,10 +1289,10 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
             <div className="text-center space-y-1">
               <h3 className="text-sm font-bold text-zinc-900">
-                Xác nhận xoá {selectedVolIds.size} mục lục đã chọn?
+                Xử lý {selectedVolIds.size} mục lục đã chọn
               </h3>
               <p className="text-xs text-zinc-500">
-                Toàn bộ các chương thuộc {selectedVolIds.size} mục lục này sẽ bị xoá vĩnh viễn khỏi truyện. Bạn có chắc chắn muốn tiếp tục?
+                Chọn giữ lại chương hoặc xoá vĩnh viễn nội dung trong các mục lục đã chọn.
               </p>
             </div>
 
@@ -1263,6 +1304,14 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                 className="flex-1 py-2 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 transition-colors disabled:opacity-50"
               >
                 Huỷ bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingBulk}
+                onClick={() => handleUngroupVolumes(Array.from(selectedVolIds))}
+                className="flex-1 py-2 px-2 rounded-xl bg-zinc-900 hover:bg-black text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Bỏ mục lục, giữ chương
               </button>
               <button
                 type="button"
@@ -1287,10 +1336,10 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
             <div className="text-center space-y-1">
               <h3 className="text-sm font-bold text-zinc-900">
-                Xoá toàn bộ tất cả mục lục?
+                Xử lý tất cả mục lục
               </h3>
               <p className="text-xs text-zinc-500">
-                Thao tác này sẽ xoá toàn bộ <strong>{story.volumes.length} mục lục</strong> và tất cả các chương bên trong của truyện. Dữ liệu sẽ không thể khôi phục!
+                Chọn giữ lại chương hoặc xoá vĩnh viễn nội dung trong <strong>{namedVolumes.length} mục lục</strong>.
               </p>
             </div>
 
@@ -1306,10 +1355,18 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               <button
                 type="button"
                 disabled={isDeletingBulk}
+                onClick={() => handleUngroupVolumes(namedVolumes.map((volume) => volume.id))}
+                className="flex-1 py-2 px-2 rounded-xl bg-zinc-900 hover:bg-black text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Bỏ mục lục, giữ chương
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingBulk}
                 onClick={handleDeleteAllVolumes}
                 className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                {isDeletingBulk ? "Đang xoá..." : "Xoá tất cả mục lục"}
+                {isDeletingBulk ? "Đang xử lý..." : "Xoá cả chương"}
               </button>
             </div>
           </div>

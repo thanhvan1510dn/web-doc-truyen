@@ -36,12 +36,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   // Current chapter and its index
   const currentIndex = useMemo(() => {
-    return flatChapters.findIndex((c) => c.id === chapterId);
+    return chapterId ? flatChapters.findIndex((c) => c.id === chapterId) : 0;
   }, [flatChapters, chapterId]);
 
-  const currentChapter = flatChapters[currentIndex] || flatChapters[0];
+  const currentChapter = flatChapters[currentIndex];
   const hasPrev = currentIndex > 0;
-  const hasNext = currentIndex < flatChapters.length - 1;
+  const hasNext = currentIndex >= 0 && currentIndex < flatChapters.length - 1;
 
   const [activeContent, setActiveContent] = useState<string>(currentChapter?.content || '');
   const [isLoadingContent, setIsLoadingContent] = useState<boolean>(!currentChapter?.content || currentChapter.content.trim().length === 0);
@@ -71,6 +71,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       return;
     }
 
+    setActiveContent("");
     setIsLoadingContent(true);
     let isCancelled = false;
 

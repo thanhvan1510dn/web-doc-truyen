@@ -25,7 +25,7 @@ export const MobileReaderBar: React.FC<ReaderBottomBarProps> = ({
 }) => {
   // Collect all chapters for quick jump dropdown
   const allChapters = story.volumes.flatMap((v) =>
-    v.chapters.map((c) => ({
+    v.chapters.filter((c) => c.isActive !== false).map((c) => ({
       id: c.id,
       number: c.number,
       title: c.title,

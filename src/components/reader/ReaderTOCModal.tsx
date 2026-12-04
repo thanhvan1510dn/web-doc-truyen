@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Search, BookOpen, Plus, Minus } from 'lucide-react';
-import { Story } from '../../types/story';
+import { Story, UNGROUPED_CHAPTERS_ID } from '../../types/story';
 
 interface ReaderTOCModalProps {
   isOpen: boolean;
@@ -41,7 +41,7 @@ export const ReaderTOCModal: React.FC<ReaderTOCModalProps> = ({
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-5 h-5 opacity-80" />
             <h3 className="font-bold text-base sm:text-lg text-gray-900 dark:text-slate-100">
-              Mục Lục
+              {story.volumes.some((volume) => volume.id !== UNGROUPED_CHAPTERS_ID) ? "Mục lục" : "Danh sách chương"}
             </h3>
           </div>
           <button
@@ -71,21 +71,22 @@ export const ReaderTOCModal: React.FC<ReaderTOCModalProps> = ({
           {story.volumes.map((volume) => {
             const filteredChapters = volume.chapters.filter(
               (c) =>
-                normalizedQuery === '' ||
+                c.isActive !== false && (normalizedQuery === '' ||
                 c.title.toLowerCase().includes(normalizedQuery) ||
-                c.number.toString().includes(normalizedQuery)
+                c.number.toString().includes(normalizedQuery))
             );
 
             if (normalizedQuery !== '' && filteredChapters.length === 0) {
               return null;
             }
 
-            const isExpanded = normalizedQuery !== '' || !!expandedVolumes[volume.id];
+            const isUngrouped = volume.id === UNGROUPED_CHAPTERS_ID;
+            const isExpanded = isUngrouped || normalizedQuery !== '' || !!expandedVolumes[volume.id];
 
             return (
               <div key={volume.id} className="py-1">
                 {/* Compact Volume Header Banner */}
-                <div
+                {!isUngrouped && <div
                   onClick={() => toggleVolume(volume.id)}
                   className="flex items-center justify-between py-2 px-2 rounded-lg cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors select-none group"
                 >
@@ -104,11 +105,11 @@ export const ReaderTOCModal: React.FC<ReaderTOCModalProps> = ({
                       <Plus className="w-3.5 h-3.5" />
                     )}
                   </div>
-                </div>
+                </div>}
 
                 {/* Chapter items */}
                 {isExpanded && (
-                  <div className="pl-3 sm:pl-4 py-1 space-y-0.5 border-l-2 border-zinc-200/70 dark:border-zinc-800 ml-2.5 my-1">
+                  <div className={isUngrouped ? "py-1 space-y-0.5" : "pl-3 sm:pl-4 py-1 space-y-0.5 border-l-2 border-zinc-200/70 dark:border-zinc-800 ml-2.5 my-1"}>
                     {filteredChapters.map((chapter) => {
                       const isCurrent = currentChapterId === chapter.id;
 

@@ -13,12 +13,14 @@ interface AdminStoryListViewProps {
   onSelectStoryForUpload?: (storyId: string) => void;
   onSelectStoryForDetails?: (storyId: string) => void;
   onPreviewOnUserWeb?: (storyId: string) => void;
+  onImportNewStory: () => void;
 }
 
 export const AdminStoryListView: React.FC<AdminStoryListViewProps> = ({
   onSelectStoryForUpload,
   onSelectStoryForDetails,
   onPreviewOnUserWeb,
+  onImportNewStory,
 }) => {
   const toast = useToast();
   const [stories, setStories] = useState<Story[]>([]);
@@ -110,6 +112,15 @@ export const AdminStoryListView: React.FC<AdminStoryListViewProps> = ({
           </p>
         </div>
 
+        <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onImportNewStory}
+          className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-800 text-xs font-semibold"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          Nạp file tạo truyện
+        </button>
         <button
           onClick={() => {
             setStoryToEdit(null);
@@ -119,6 +130,7 @@ export const AdminStoryListView: React.FC<AdminStoryListViewProps> = ({
         >
           <span>Tạo truyện mới</span>
         </button>
+        </div>
       </div>
 
       {/* Filter & Search Bar */}

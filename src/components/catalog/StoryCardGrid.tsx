@@ -1,6 +1,6 @@
 import React from 'react';
 import { Star, Eye, Bookmark, BookOpen } from 'lucide-react';
-import { Story } from '../../types/story';
+import { Story, UNGROUPED_CHAPTERS_ID } from '../../types/story';
 import { formatNumber, getTotalChapters } from '../../utils/format';
 
 interface StoryCardGridProps {
@@ -107,7 +107,7 @@ export const StoryCardGrid: React.FC<StoryCardGridProps> = ({
             <Eye className="w-3.5 h-3.5" />
             <span>{formatNumber(story.views)} lượt xem</span>
           </div>
-          <span>{story.volumes.length} quyển</span>
+          <span>{story.volumes.filter((volume) => volume.id !== UNGROUPED_CHAPTERS_ID).length} quyển</span>
         </div>
       </div>
     </div>

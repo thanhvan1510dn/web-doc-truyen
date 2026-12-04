@@ -6,7 +6,7 @@ import {
 import { authApi } from "../../api";
 import { useToast } from "../common/Toast";
 
-export type AdminTab = "dashboard" | "stories" | "story-details";
+export type AdminTab = "dashboard" | "stories" | "story-details" | "upload";
 
 interface AdminLayoutProps {
   activeTab: AdminTab;
@@ -79,7 +79,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           {/* Navigation Menu */}
           <nav className="space-y-1">
             {navItems.map((item) => {
-              const active = activeTab === item.id || (item.id === "stories" && activeTab === "story-details");
+              const active = activeTab === item.id || (item.id === "stories" && (activeTab === "story-details" || activeTab === "upload"));
 
               return (
                 <button

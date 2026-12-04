@@ -89,7 +89,7 @@ export const storyApi = {
       if (!dto.title || !dto.title.trim()) {
         return { success: false, data: null as any, error: "Tiêu đề truyện không được để trống" };
       }
-      const newStory = storyStorage.createStory(dto);
+      const newStory = await storyStorage.createStory(dto);
       return {
         success: true,
         data: newStory,
@@ -109,10 +109,11 @@ export const storyApi = {
    */
   async updateStory(id: string, dto: UpdateStoryDto): Promise<ApiResponse<Story>> {
     try {
-      const updated = storyStorage.updateStory(id, dto);
+      const updated = await storyStorage.updateStory(id, dto);
+      if (!updated) return { success: false, data: null as any, error: "Không tìm thấy truyện cần cập nhật" };
       return {
         success: true,
-        data: updated || (null as any),
+        data: updated,
         message: "Cập nhật thông tin truyện thành công",
       };
     } catch (error: any) {
@@ -189,7 +190,7 @@ export const storyApi = {
    */
   async addVolume(storyId: string, title: string): Promise<ApiResponse<Volume>> {
     try {
-      const vol = storyStorage.addVolume(storyId, title);
+      const vol = await storyStorage.addVolume(storyId, title);
       return {
         success: true,
         data: vol as Volume,
@@ -215,10 +216,11 @@ export const storyApi = {
       if (!dto.content || !dto.content.trim()) {
         return { success: false, data: null as any, error: "Nội dung chương không được để trống" };
       }
-      const newChapter = storyStorage.createChapter(dto);
+      const newChapter = await storyStorage.createChapter(dto);
+      if (!newChapter) return { success: false, data: null as any, error: "Không tìm thấy truyện để đăng chương" };
       return {
         success: true,
-        data: newChapter || (null as any),
+        data: newChapter,
         message: "Đăng chương mới thành công",
       };
     } catch (error: any) {
@@ -270,6 +272,15 @@ export const storyApi = {
     }
   },
 
+
+  async ungroupVolumes(storyId: string, volumeIds: string[]): Promise<ApiResponse<boolean>> {
+    try {
+      const success = await storyStorage.ungroupVolumes(storyId, volumeIds);
+      return { success, data: success, error: success ? undefined : "Không tìm thấy mục lục" };
+    } catch (error: any) {
+      return { success: false, data: false, error: error.message || "Không thể bỏ mục lục" };
+    }
+  },
 
   /**
    * [Admin] Delete an entire volume and all its chapters
@@ -421,10 +432,11 @@ export const storyApi = {
     storyId: string,
     parsedVolumes: any[],
     replaceExisting = false,
-    onProgress?: (percent: number, msg: string) => void
+    onProgress?: (percent: number, msg: string) => void,
+    withoutVolumes = false
   ): Promise<ApiResponse<Story>> {
     try {
-      const story = await storyStorage.importParsedVolumes(storyId, parsedVolumes, replaceExisting, onProgress);
+      const story = await storyStorage.importParsedVolumes(storyId, parsedVolumes, replaceExisting, onProgress, withoutVolumes);
       if (!story) {
         return {
           success: false,
@@ -452,10 +464,11 @@ export const storyApi = {
   async importAsNewStory(
     dto: CreateStoryDto,
     parsedVolumes: any[],
-    onProgress?: (percent: number, msg: string) => void
+    onProgress?: (percent: number, msg: string) => void,
+    withoutVolumes = false
   ): Promise<ApiResponse<Story>> {
     try {
-      const story = await storyStorage.importAsNewStory(dto, parsedVolumes, onProgress);
+      const story = await storyStorage.importAsNewStory(dto, parsedVolumes, onProgress, withoutVolumes);
       return {
         success: true,
         data: story,

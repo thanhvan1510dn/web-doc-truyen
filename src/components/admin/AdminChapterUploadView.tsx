@@ -3,7 +3,7 @@ import {
   Upload, Eye, Plus, Sparkles, BookOpen, 
   Layers, ArrowLeft, AlignLeft
 } from "lucide-react";
-import { Story } from "../../types/story";
+import { Story, UNGROUPED_CHAPTERS_ID } from "../../types/story";
 import { storyApi } from "../../api";
 import { useToast } from "../common/Toast";
 
@@ -48,29 +48,25 @@ export const AdminChapterUploadView: React.FC<AdminChapterUploadViewProps> = ({
   }, []);
 
   // Current story object
-  const currentStory = useMemo(() => {
-    return stories.find((s) => s.id === selectedStoryId) || stories[0];
-  }, [stories, selectedStoryId]);
+  const currentStory = stories.find((s) => s.id === selectedStoryId);
+  const namedVolumes = currentStory?.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID) || [];
 
-  // Set default volume and next chapter number whenever currentStory changes
+  // Calculate the next number without automatically choosing a volume.
   useEffect(() => {
     if (currentStory) {
-      if (currentStory.volumes.length > 0) {
-        setSelectedVolumeId(currentStory.volumes[0].id);
-      }
-
-      // Calculate next chapter number
-      const totalChapters = currentStory.volumes.reduce(
-        (acc, v) => acc + v.chapters.length,
-        0
-      );
-      const nextNum = totalChapters + 1;
+      const nextNum = currentStory.volumes.reduce(
+        (max, vol) => vol.chapters.reduce((last, chapter) => Math.max(last, chapter.number), max), 0
+      ) + 1;
       setChapterNumber(nextNum);
       if (!title) {
         setTitle(`Chương ${nextNum}`);
       }
     }
   }, [currentStory]);
+
+  useEffect(() => {
+    setSelectedVolumeId("");
+  }, [selectedStoryId]);
 
   const wordCount = useMemo(() => {
     if (!content.trim()) return 0;
@@ -121,6 +117,8 @@ Chiếc bình nhỏ màu xanh lục bảo trong đan điền khẽ rung lên, m�
       // Reload story
       await loadStories();
       setSelectedVolumeId(res.data.id);
+    } else {
+      toast.error(res.error || "Không thể tạo mục lục");
     }
   };
 
@@ -138,7 +136,7 @@ Chiếc bình nhỏ màu xanh lục bảo trong đan điền khẽ rung lên, m�
     setSubmitting(true);
     const res = await storyApi.createChapter({
       storyId: selectedStoryId,
-      volumeId: selectedVolumeId,
+      volumeId: selectedVolumeId || undefined,
       title: title.trim() || `Chương ${chapterNumber}`,
       number: chapterNumber,
       content,
@@ -357,7 +355,7 @@ Chiếc bình nhỏ màu xanh lục bảo trong đan điền khẽ rung lên, m�
                       {currentStory.title}
                     </p>
                     <p className="text-[11px] text-zinc-500  mt-0.5">
-                      {currentStory.volumes.length} quyển •{" "}
+                      {namedVolumes.length} quyển •{" "}
                       {currentStory.volumes.reduce((acc, v) => acc + v.chapters.length, 0)} chương hiện có
                     </p>
                     <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-1.5 ${
@@ -421,7 +419,8 @@ Chiếc bình nhỏ màu xanh lục bảo trong đan điền khẽ rung lên, m�
                   onChange={(e) => setSelectedVolumeId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200   bg-zinc-50   text-sm font-medium text-zinc-900  focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all"
                 >
-                  {currentStory?.volumes.map((vol) => (
+                  <option value="">Không xếp mục lục</option>
+                  {namedVolumes.map((vol) => (
                     <option key={vol.id} value={vol.id}>
                       {vol.title} ({vol.chapters.length} chương)
                     </option>
