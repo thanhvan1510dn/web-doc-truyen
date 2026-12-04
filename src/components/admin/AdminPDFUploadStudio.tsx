@@ -6,6 +6,7 @@ import {
 import { storyApi } from "../../api";
 import { Story, StoryGenre } from "../../types/story";
 import { documentParserService, DocumentParseResult, ParsedVolume } from "../../services/documentParserService";
+import { getChapterVolumeScope } from "../../services/storyStorage";
 import { useToast } from "../common/Toast";
 
 interface AdminPDFUploadStudioProps {
@@ -26,14 +27,9 @@ interface FileEntry {
   error?: string;
 }
 
-function isExtraVolume(title: string): boolean {
-  const norm = (title || "").normalize("NFKC");
-  return /phiên\s*ngoại|phien\s*ngoai|ngoại\s*truyện|ngoai\s*truyen|hậu\s*truyện|vĩ\s*thanh|lời\s*bạt/i.test(norm);
-}
-
 // Helper: lấy số chương bắt đầu của một Volume để sắp xếp tự nhiên
 function getVolumeStartChapter(vol: ParsedVolume): number {
-  if (isExtraVolume(vol.title || "")) {
+  if (getChapterVolumeScope(vol.title)) {
     return 999000;
   }
   const chaps = vol.chapters.map((c) => c.number).filter((n) => typeof n === "number" && n > 0);
@@ -68,14 +64,12 @@ function consolidateAdjacentVolumes(vols: ParsedVolume[]): ParsedVolume[] {
     const curArc = extractArcName(current.title);
     const nextArc = extractArcName(next.title);
 
-    const isCurExtra = isExtraVolume(current.title || "");
-    const isNextExtra = isExtraVolume(next.title || "");
-    if (isCurExtra || isNextExtra) {
-      if (isCurExtra !== isNextExtra) {
-        result.push(current);
-        current = next;
-        continue;
-      }
+    const currentScope = getChapterVolumeScope(current.title);
+    const nextScope = getChapterVolumeScope(next.title);
+    if (currentScope !== nextScope) {
+      result.push(current);
+      current = next;
+      continue;
     }
 
     const isSameArc = !!(curArc && nextArc && curArc === nextArc && nextRange.min - curRange.max <= 3);
@@ -97,10 +91,10 @@ function consolidateAdjacentVolumes(vols: ParsedVolume[]): ParsedVolume[] {
       const newMax = Math.max(...mergedChapters.map((c) => c.number));
       const chosenArc = curArc || nextArc;
       const formattedArc = chosenArc ? chosenArc.charAt(0).toUpperCase() + chosenArc.slice(1) : "";
-      const newTitle = formattedArc ? `(${newMin}-${newMax}) ${formattedArc}` : `(${newMin}-${newMax})`;
+      const rangeTitle = formattedArc ? `(${newMin}-${newMax}) ${formattedArc}` : `(${newMin}-${newMax})`;
       current = {
         ...current,
-        title: newTitle,
+        title: currentScope ? current.title : rangeTitle,
         chapters: mergedChapters,
       };
     } else {
@@ -140,14 +134,16 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
   const consolidatedVolumes = consolidateAdjacentVolumes(rawVolumes);
 
   // Loại bỏ chương trùng lặp (nếu trùng số chương, ưu tiên file xuất hiện sau)
-  const chapSeen = new Map<number, boolean>();
+  const chapSeen = new Set<string>();
   const dedupedVolumes: ParsedVolume[] = [];
 
   for (let i = consolidatedVolumes.length - 1; i >= 0; i--) {
     const vol = consolidatedVolumes[i];
+    const scope = getChapterVolumeScope(vol.title);
     const dedupedChapters = vol.chapters.filter((c) => {
-      if (chapSeen.has(c.number)) return false;
-      chapSeen.set(c.number, true);
+      const key = `${scope}\0${c.number}`;
+      if (chapSeen.has(key)) return false;
+      chapSeen.add(key);
       return true;
     });
     if (dedupedChapters.length > 0) {
@@ -1042,7 +1038,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                           <div className="flex items-center gap-2 min-w-0">
                             {/* Dải chương */}
                             <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono text-[11px] font-semibold flex-shrink-0">
-                              {isExtraVolume(volume.title) ? "Phiên ngoại" : `Ch. ${minC}–${maxC}`}
+                              {getChapterVolumeScope(volume.title) ? "Phiên ngoại" : `Ch. ${minC}–${maxC}`}
                             </span>
 
                             {/* Tên mục lục */}

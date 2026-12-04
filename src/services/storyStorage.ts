@@ -33,30 +33,38 @@ export function normalizeChapterTitle(title: string): string {
     .trim();
 }
 
+export function getChapterVolumeScope(title: string): string {
+  const normalized = (title || "").normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  return /phiên\s*ngoại|phien\s*ngoai|ngoại\s*truyện|ngoai\s*truyen|hậu\s*truyện|vĩ\s*thanh|lời\s*bạt/.test(normalized)
+    ? normalized
+    : "";
+}
+
 export function deduplicateVolumes(volumes: Volume[]): Volume[] {
   if (!Array.isArray(volumes)) return [];
 
-  const seenChapterNums = new Map<number, { volIdx: number; chapIdx: number }>();
+  const seenChapterNums = new Map<string, { volIdx: number; chapIdx: number }>();
   const seenChapterTitles = new Map<string, { volIdx: number; chapIdx: number }>();
 
   const cleanedVolumes: Volume[] = [];
 
   volumes.forEach((vol) => {
+    const scope = getChapterVolumeScope(vol.title);
     const uniqueChapters: Chapter[] = [];
 
     (vol.chapters || []).forEach((ch) => {
       const num = typeof ch.number === "number" ? ch.number : 0;
       const normTitle = normalizeChapterTitle(ch.title);
+      const numberKey = `${scope}\0${num}`;
+      const titleKey = `${scope}\0${normTitle}`;
 
-      const hasDuplicateNum = num > 0 && seenChapterNums.has(num);
-      const hasDuplicateTitle = normTitle.length > 0 && seenChapterTitles.has(normTitle);
+      const previous = (num > 0 ? seenChapterNums.get(numberKey) : undefined)
+        ?? (normTitle ? seenChapterTitles.get(titleKey) : undefined);
 
-      if (hasDuplicateNum || hasDuplicateTitle) {
+      if (previous) {
         // Luôn cập nhật nội dung mới nhất nếu bản ghi mới có nội dung (tránh giữ lại file cũ)
-        const prevRef = (hasDuplicateNum ? seenChapterNums.get(num) : seenChapterTitles.get(normTitle))!;
-        const prevVol = cleanedVolumes[prevRef.volIdx];
-        if (prevVol && prevVol.chapters[prevRef.chapIdx]) {
-          const prevChap = prevVol.chapters[prevRef.chapIdx];
+        const prevChap = cleanedVolumes[previous.volIdx]?.chapters[previous.chapIdx];
+        if (prevChap) {
           if (ch.content && ch.content.trim().length > 0) {
             prevChap.content = ch.content;
             prevChap.wordCount = ch.wordCount || ch.content.trim().split(/\s+/).length;
@@ -68,8 +76,8 @@ export function deduplicateVolumes(volumes: Volume[]): Volume[] {
       }
 
       const currentChapIdx = uniqueChapters.length;
-      if (num > 0) seenChapterNums.set(num, { volIdx: cleanedVolumes.length, chapIdx: currentChapIdx });
-      if (normTitle.length > 0) seenChapterTitles.set(normTitle, { volIdx: cleanedVolumes.length, chapIdx: currentChapIdx });
+      if (num > 0) seenChapterNums.set(numberKey, { volIdx: cleanedVolumes.length, chapIdx: currentChapIdx });
+      if (normTitle) seenChapterTitles.set(titleKey, { volIdx: cleanedVolumes.length, chapIdx: currentChapIdx });
 
       uniqueChapters.push(ch);
     });
@@ -78,11 +86,12 @@ export function deduplicateVolumes(volumes: Volume[]): Volume[] {
       cleanedVolumes.push({
         ...vol,
         number: cleanedVolumes.length + 1,
-        chapters: uniqueChapters.sort((a, b) => a.number - b.number),
+        chapters: uniqueChapters,
       });
     }
   });
 
+  cleanedVolumes.forEach((vol) => vol.chapters.sort((a, b) => a.number - b.number));
   return cleanedVolumes;
 }
 
@@ -1052,39 +1061,33 @@ class StoryStorageService {
       // Pre-index existing volumes metadata for instant matching
       const existingVolMeta = currentVolumes.map((v) => {
         const vNorm = (v.title || "").trim().toLowerCase();
+        const scope = getChapterVolumeScope(v.title);
         const vRange = (v.title || "").match(/[\(\[【]\s*(\d{1,5})\s*[-–—]\s*(\d{1,5})\s*[\)\]】]/);
         const vFrom = vRange ? parseInt(vRange[1], 10) : 0;
         const vTo = vRange ? parseInt(vRange[2], 10) : 0;
         const numSet = new Set(v.chapters.map((c) => c.number).filter((n) => n > 0));
-        return { vNorm, vFrom, vTo, numSet };
+        return { vNorm, vFrom, vTo, numSet, scope };
       });
 
       // Map ghi nhận volume nào sở hữu chương nào từ đợt nạp này:
-      // chapNum -> targetVolId, normTitle -> targetVolId
-      const targetVolByChapNum = new Map<number, string>();
+      const targetVolByChapNum = new Map<string, string>();
       const targetVolByChapTitle = new Map<string, string>();
 
       parsedVolumes.forEach((pv, vIdx) => {
         const normalizedPvTitle = (pv.title || "").trim().toLowerCase();
+        const scope = getChapterVolumeScope(pv.title);
         
         // 1. Tìm xem có Mục lục cũ nào trùng tiêu đề hoặc trùng dải chương không
         const pvRange = (pv.title || "").match(/[\(\[【]\s*(\d{1,5})\s*[-–—]\s*(\d{1,5})\s*[\)\]】]/);
         const pvFrom = pvRange ? parseInt(pvRange[1], 10) : (pv.chapters.length > 0 ? Math.min(...pv.chapters.map(c => c.number).filter(n => n > 0)) : 0);
         const pvTo = pvRange ? parseInt(pvRange[2], 10) : (pv.chapters.length > 0 ? Math.max(...pv.chapters.map(c => c.number).filter(n => n > 0)) : 0);
 
-        const isExtra = (title: string) => {
-          const norm = (title || "").normalize("NFKC");
-          return /phiên\s*ngoại|phien\s*ngoai|ngoại\s*truyện|ngoai\s*truyen|hậu\s*truyện|vĩ\s*thanh|lời\s*bạt/i.test(norm);
-        };
-        const isPvExtra = isExtra(pv.title || "");
-
         const existingVolIndex = currentVolumes.findIndex((_v, idx) => {
           const meta = existingVolMeta[idx];
           if (!meta) return false;
-          const isMetaExtra = isExtra(meta.vNorm);
 
-          // Phân đoạn Phiên ngoại không bao giờ được gộp lẫn vào chính văn
-          if (isPvExtra !== isMetaExtra) return false;
+          // Phiên ngoại có thể dùng lại cùng số chương ở nhiều mục lục.
+          if (scope || meta.scope) return scope === meta.scope;
 
           const isGenericTitle = /^mục\s*lục\s*\d+$/i.test(meta.vNorm) || /^mục\s*lục\s*\d+$/i.test(normalizedPvTitle);
           if (!isGenericTitle && meta.vNorm === normalizedPvTitle && normalizedPvTitle.length > 0) return true;
@@ -1094,8 +1097,8 @@ class StoryStorageService {
             if (meta.vFrom === pvFrom && meta.vTo === pvTo) return true;
           }
 
-          // Match by chapter overlap (> 50%) - CHỈ áp dụng cho chính văn, không áp dụng cho Phiên ngoại
-          if (!isPvExtra && meta.numSet.size > 0 && Array.isArray(pv.chapters) && pv.chapters.length > 0) {
+          // Match by chapter overlap (> 50%)
+          if (meta.numSet.size > 0 && Array.isArray(pv.chapters) && pv.chapters.length > 0) {
             let overlap = 0;
             for (const pc of pv.chapters) {
               if (pc.number > 0 && meta.numSet.has(pc.number)) overlap++;
@@ -1154,8 +1157,8 @@ class StoryStorageService {
             }
 
             // Ghi nhận chương này thuộc existingVol.id
-            if (chapNum > 0) targetVolByChapNum.set(chapNum, existingVol.id);
-            if (normT) targetVolByChapTitle.set(normT, existingVol.id);
+            if (chapNum > 0) targetVolByChapNum.set(`${scope}\0${chapNum}`, existingVol.id);
+            if (normT) targetVolByChapTitle.set(`${scope}\0${normT}`, existingVol.id);
           });
 
           // Cập nhật tiêu đề Mục lục nếu tiêu đề tải lên có ý nghĩa (ví dụ: "(3078-3100)" hoặc "(3131-3144) Nhiệm vụ đặc thù")
@@ -1178,8 +1181,8 @@ class StoryStorageService {
             chapters: pv.chapters.map((ch, cIdx) => {
               const chapNum = ch.number || cIdx + 1;
               const normT = normalizeChapterTitle(ch.title);
-              if (chapNum > 0) targetVolByChapNum.set(chapNum, volumeId);
-              if (normT) targetVolByChapTitle.set(normT, volumeId);
+              if (chapNum > 0) targetVolByChapNum.set(`${scope}\0${chapNum}`, volumeId);
+              if (normT) targetVolByChapTitle.set(`${scope}\0${normT}`, volumeId);
               return {
                 id: "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6),
                 number: chapNum,
@@ -1200,16 +1203,18 @@ class StoryStorageService {
           const newVFrom = newVRange ? parseInt(newVRange[1], 10) : (newVol.chapters.length > 0 ? Math.min(...newVol.chapters.map(c => c.number).filter(n => n > 0)) : 0);
           const newVTo = newVRange ? parseInt(newVRange[2], 10) : (newVol.chapters.length > 0 ? Math.max(...newVol.chapters.map(c => c.number).filter(n => n > 0)) : 0);
           const newNumSet = new Set(newVol.chapters.map((c) => c.number).filter((n) => n > 0));
-          existingVolMeta.push({ vNorm: newVNorm, vFrom: newVFrom, vTo: newVTo, numSet: newNumSet });
+          existingVolMeta.push({ vNorm: newVNorm, vFrom: newVFrom, vTo: newVTo, numSet: newNumSet, scope });
         }
       });
 
       // KHỬ TRÙNG LẬP O(N) 1 LƯỢT DUY NHẤT: Xóa các chương đã được nạp/chuyển sang mục lục khác
       currentVolumes.forEach((vol) => {
+        const scope = getChapterVolumeScope(vol.title);
         vol.chapters = vol.chapters.filter((ch) => {
           const chapNum = ch.number;
           const normT = normalizeChapterTitle(ch.title);
-          const assignedVolId = (chapNum > 0 ? targetVolByChapNum.get(chapNum) : undefined) || (normT ? targetVolByChapTitle.get(normT) : undefined);
+          const assignedVolId = (chapNum > 0 ? targetVolByChapNum.get(`${scope}\0${chapNum}`) : undefined)
+            ?? (normT ? targetVolByChapTitle.get(`${scope}\0${normT}`) : undefined);
           if (assignedVolId && assignedVolId !== vol.id) {
             return false;
           }
