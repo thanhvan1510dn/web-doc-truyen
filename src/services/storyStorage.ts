@@ -953,29 +953,52 @@ class StoryStorageService {
     return null;
   }
 
-  public deleteChapter(storyId: string, chapterId: string): boolean {
-    const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
-    if (!story) return false;
+  public async deleteChapters(storyId: string, chapterIds: string[]): Promise<number> {
+    const ids = [...new Set(chapterIds)];
+    const storyRef = doc(db, "stories", storyId);
+    const batchSize = 50;
+    let deleted = 0;
 
-    for (const vol of story.volumes) {
-      const idx = vol.chapters.findIndex((c) => c.id === chapterId);
-      if (idx !== -1) {
-        vol.chapters.splice(idx, 1);
-        story.updatedAt = new Date().toISOString();
-        this.broadcastChange();
+    try {
+      for (let offset = 0; offset < ids.length; offset += batchSize) {
+        const batchIds = new Set(ids.slice(offset, offset + batchSize));
+        const result = await runTransaction(db, async (transaction) => {
+          const snapshot = await transaction.get(storyRef);
+          const current = snapshot.data();
+          if (!current || current.isDeleted || !Array.isArray(current.volumes)) return null;
 
-        this.saveStoryToFirestore(story).catch((err) =>
-          console.error("Firestore deleteChapter error:", err)
-        );
+          const removed = new Set<string>();
+          const volumes = (current.volumes as Volume[]).map((volume) => ({
+            ...volume,
+            chapters: (volume.chapters || [])
+              .map((chapter, index) => chapter.id ? chapter : { ...chapter, id: "chap_" + (index + 1) })
+              .filter((chapter) => {
+                if (!batchIds.has(chapter.id)) return true;
+                removed.add(chapter.id);
+                return false;
+              }),
+          })).filter((volume) => volume.id !== UNGROUPED_CHAPTERS_ID || volume.chapters.length > 0);
+          if (removed.size === 0) return null;
 
-        deleteDoc(doc(db, "stories", storyId, "chapters", chapterId)).catch((err) =>
-          console.warn("Firestore subcollection deleteChapter error:", err)
-        );
+          const changes = { volumes, updatedAt: new Date().toISOString() };
+          transaction.update(storyRef, toFirestoreData(changes));
+          for (const id of removed) {
+            transaction.delete(doc(db, "stories", storyId, "chapters", id));
+          }
+          return { story: sanitizeStory({ ...current, ...changes, id: storyId }), count: removed.size };
+        });
 
-        return true;
+        if (result) {
+          deleted += result.count;
+          if (result.story) this.cacheSavedStory(result.story);
+        }
       }
+    } catch (error) {
+      if (deleted === 0) throw error;
+      const detail = error instanceof Error ? error.message : "Lỗi khi lưu";
+      throw new Error(`Đã xoá ${deleted} chương. Lần xoá tiếp theo gặp lỗi: ${detail}`);
     }
-    return false;
+    return deleted;
   }
 
   public toggleChapterStatus(storyId: string, chapterId: string): Chapter | null {

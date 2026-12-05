@@ -407,7 +407,7 @@ export const storyApi = {
    */
   async deleteChapter(storyId: string, chapterId: string): Promise<ApiResponse<boolean>> {
     try {
-      const success = storyStorage.deleteChapter(storyId, chapterId);
+      const success = (await storyStorage.deleteChapters(storyId, [chapterId])) > 0;
       return {
         success,
         data: success,
@@ -418,6 +418,19 @@ export const storyApi = {
         success: false,
         data: false,
         error: error.message || "Failed to delete chapter",
+      };
+    }
+  },
+
+  async deleteChapters(storyId: string, chapterIds: string[]): Promise<ApiResponse<number>> {
+    try {
+      const deleted = await storyStorage.deleteChapters(storyId, chapterIds);
+      return { success: true, data: deleted };
+    } catch (error) {
+      return {
+        success: false,
+        data: 0,
+        error: error instanceof Error ? error.message : "Không thể xoá các chương",
       };
     }
   },

@@ -58,7 +58,9 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   const [savingChapter, setSavingChapter] = useState(false);
   const [isLoadingChapterContent, setIsLoadingChapterContent] = useState(false);
 
-  const [deleteChapterTarget, setDeleteChapterTarget] = useState<Chapter | null>(null);
+  const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(new Set());
+  const [deleteChapterTarget, setDeleteChapterTarget] = useState<{ ids: string[]; title?: string; all?: boolean } | null>(null);
+  const [isDeletingChapters, setIsDeletingChapters] = useState(false);
 
   // Delete Volume Target
   const [deleteVolumeTarget, setDeleteVolumeTarget] = useState<Volume | null>(null);
@@ -69,6 +71,9 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
   const namedVolumes = story?.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID) || [];
+  const chapterIds = story?.volumes.flatMap((volume) => volume.chapters.map((chapter) => chapter.id)) || [];
+  const currentSelection = chapterIds.filter((id) => selectedChapterIds.has(id));
+  const allChaptersSelected = chapterIds.length > 0 && currentSelection.length === chapterIds.length;
 
   const loadStory = async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -148,15 +153,39 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
     }
   };
 
-  const handleDeleteChapter = async () => {
-    if (!deleteChapterTarget) return;
-    const res = await storyApi.deleteChapter(storyId, deleteChapterTarget.id);
-    if (res.success) {
-      toast.success("Đã xoá " + deleteChapterTarget.title);
+  const toggleSelectChapter = (chapterId: string) => {
+    setSelectedChapterIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+  };
+
+  const handleDeleteChapters = async () => {
+    if (!deleteChapterTarget || isDeletingChapters) return;
+    setIsDeletingChapters(true);
+    try {
+      const target = deleteChapterTarget;
+      const result = await storyApi.deleteChapters(storyId, target.ids);
       setDeleteChapterTarget(null);
-      loadStory();
-    } else {
-      toast.error(res.error || "Không thể xoá chương");
+      if (!result.success) {
+        toast.error(result.error || "Không thể xoá chương");
+      } else if (result.data > 0) {
+        toast.success(`Đã xoá ${result.data} chương`);
+      } else {
+        toast.info("Các chương đã chọn không còn trong truyện");
+      }
+      await loadStory(false);
+      if (result.success) {
+        setSelectedChapterIds((previous) => {
+          const next = new Set(previous);
+          target.ids.forEach((id) => next.delete(id));
+          return next;
+        });
+      }
+    } finally {
+      setIsDeletingChapters(false);
     }
   };
 
@@ -695,6 +724,45 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
             </form>
           )}
 
+          {chapterIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs">
+              <label className="flex cursor-pointer items-center gap-2 font-medium text-zinc-700">
+                <input
+                  type="checkbox"
+                  aria-label="Chọn tất cả chương"
+                  checked={allChaptersSelected}
+                  ref={(element) => {
+                    if (element) element.indeterminate = currentSelection.length > 0 && !allChaptersSelected;
+                  }}
+                  onChange={() => setSelectedChapterIds(new Set(allChaptersSelected ? [] : chapterIds))}
+                  className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                />
+                {currentSelection.length > 0
+                  ? `Đã chọn ${currentSelection.length} / ${chapterIds.length} chương`
+                  : `Chọn tất cả (${chapterIds.length} chương)`}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {currentSelection.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteChapterTarget({ ids: currentSelection })}
+                    className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
+                  >
+                    Xoá chương đã chọn ({currentSelection.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDeleteChapterTarget({ ids: chapterIds, all: true })}
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Xoá tất cả chương
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Bulk Selection and Batch Action Bar */}
           {namedVolumes.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs">
@@ -991,6 +1059,13 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                                 }`}
                               >
                                 <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Chọn ${chapter.title}`}
+                                    checked={selectedChapterIds.has(chapter.id)}
+                                    onChange={() => toggleSelectChapter(chapter.id)}
+                                    className="h-4 w-4 flex-shrink-0 cursor-pointer rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                                  />
                                   {/* Chapter Drag Handle */}
                                   <div
                                     draggable={true}
@@ -1076,7 +1151,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                                   {/* Delete Chapter */}
                                   <button
                                     type="button"
-                                    onClick={() => setDeleteChapterTarget(chapter)}
+                                    onClick={() => setDeleteChapterTarget({ ids: [chapter.id], title: chapter.title })}
                                     className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50"
                                     title="Xoá chương"
                                   >
@@ -1197,24 +1272,28 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
       {/* Delete Chapter Confirmation Modal */}
       {deleteChapterTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+        <div role="alertdialog" aria-modal="true" aria-labelledby="delete-chapters-title" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-zinc-200 p-6 w-full max-w-md space-y-4 shadow-xl">
             <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" />
             </div>
 
             <div className="text-center space-y-1">
-              <h3 className="text-sm font-bold text-zinc-900">
-                Xác nhận xoá chương?
+              <h3 id="delete-chapters-title" className="text-sm font-bold text-zinc-900">
+                {deleteChapterTarget.all ? "Xoá tất cả chương?" : "Xác nhận xoá chương?"}
               </h3>
               <p className="text-xs text-zinc-500">
-                Bạn có chắc muốn xoá chương <strong>"{deleteChapterTarget.title}"</strong>?
+                {deleteChapterTarget.title
+                  ? <>Xoá vĩnh viễn chương <strong>{deleteChapterTarget.title}</strong>?</>
+                  : <>Xoá vĩnh viễn <strong>{deleteChapterTarget.ids.length} chương</strong> của truyện <strong>{story.title}</strong>?</>}
               </p>
             </div>
 
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
+                autoFocus
+                disabled={isDeletingChapters}
                 onClick={() => setDeleteChapterTarget(null)}
                 className="flex-1 py-2 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
               >
@@ -1222,10 +1301,11 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleDeleteChapter}
-                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm"
+                disabled={isDeletingChapters}
+                onClick={handleDeleteChapters}
+                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
               >
-                Xoá chương
+                {isDeletingChapters ? "Đang xoá..." : "Xoá chương"}
               </button>
             </div>
           </div>
