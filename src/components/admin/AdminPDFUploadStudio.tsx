@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useId, useRef } from "react";
 import {
   CheckCircle2, RefreshCw, Files, ChevronDown, ChevronUp,
   Plus, X, Edit3, Check, Scissors, Trash2, Sparkles, AlertCircle, ArrowRight
@@ -17,7 +17,13 @@ interface AdminPDFUploadStudioProps {
 
 // --- per-file parse state ---
 type FileParseStatus = "pending" | "parsing" | "done" | "error";
-type ChapterGrouping = "auto" | "grouped" | "ungrouped";
+
+const CHAPTER_GROUPING_OPTIONS = [
+  { value: "auto", label: "Tự động theo cấu trúc tệp" },
+  { value: "grouped", label: "Xếp tất cả vào mục lục" },
+  { value: "ungrouped", label: "Lưu tất cả thành chương lẻ" },
+] as const;
+type ChapterGrouping = (typeof CHAPTER_GROUPING_OPTIONS)[number]["value"];
 
 interface FileEntry {
   id: string; // unique per entry
@@ -189,6 +195,7 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
 export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ storyId, onSuccess }) => {
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const chapterGroupingName = useId();
 
   const [stories, setStories] = useState<Story[]>([]);
 
@@ -213,6 +220,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
   const ungroupedChapterCount = importVolumes?.reduce(
     (count, volume) => count + (volume.ungrouped ? volume.chapters.length : 0), 0
   ) ?? 0;
+  const groupedChapterCount = (parseResult?.totalChapters ?? 0) - ungroupedChapterCount;
 
   // New Story Form (khi không có storyId)
   const [newStoryTitle, setNewStoryTitle] = useState("");
@@ -404,7 +412,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
           setNewStoryDesc(`Tác phẩm gồm ${merged.totalChapters} chương gộp từ ${done.length} tệp.`);
         }
 
-        toast.success(`Đã đọc ${done.length} tệp · ${merged.totalChapters} chương`);
+        toast.success(`Đã đọc ${done.length} tệp`);
       }
     }
   }, [fileEntries]);
@@ -680,13 +688,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-zinc-900 dark:text-white">
-                    {doneCount}/{fileEntries.length} tệp đã nạp
+                    Đã đọc {doneCount}/{fileEntries.length} tệp
                   </span>
-                  {parseResult && (
-                    <span className="text-zinc-500 font-medium">
-                      • {parseResult.totalChapters} chương
-                    </span>
-                  )}
                   {parsingCount > 0 && (
                     <span className="text-blue-500 flex items-center gap-1 font-medium animate-pulse">
                       <RefreshCw className="w-3 h-3 animate-spin" /> Đang đọc {parsingCount} tệp...
@@ -700,10 +703,11 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                 </div>
                 <button
                   type="button"
+                  aria-expanded={showFileDetail}
                   onClick={() => setShowFileDetail(!showFileDetail)}
                   className="text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300 font-medium flex items-center gap-1 mt-0.5"
                 >
-                  {showFileDetail ? "Thu gọn danh sách tệp" : "Xem chi tiết tệp"}
+                  {showFileDetail ? "Thu gọn danh sách tệp" : "Xem danh sách tệp"}
                   {showFileDetail ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               </div>
@@ -976,32 +980,38 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
         </div>
       )}
 
-      {/* 4. DANH SÁCH MỤC LỤC BÓC TÁCH */}
+      {/* 4. CÁCH XẾP CHƯƠNG VÀ XEM TRƯỚC */}
       {parseResult && (
         <>
-          <label className="flex flex-wrap items-center gap-2 text-xs font-medium">
-            Cách xếp chương
-            <select
-              value={chapterGrouping}
-              onChange={(e) => setChapterGrouping(e.target.value as ChapterGrouping)}
-              disabled={isSaving}
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
-            >
-              <option value="auto">Tự động theo cấu trúc tệp</option>
-              <option value="grouped">Xếp tất cả vào mục lục</option>
-              <option value="ungrouped">Lưu tất cả thành chương lẻ</option>
-            </select>
-          </label>
+          <fieldset disabled={isSaving} className="min-w-0">
+            <legend className="mb-2 font-bold text-sm text-zinc-900 dark:text-white">Cách xếp chương</legend>
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              {CHAPTER_GROUPING_OPTIONS.map(({ value, label }) => (
+                <label
+                  key={value}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium cursor-pointer ${chapterGrouping === value
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200"
+                    : "border-zinc-200 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={chapterGroupingName}
+                    value={value}
+                    checked={chapterGrouping === value}
+                    onChange={() => setChapterGrouping(value)}
+                    className="h-4 w-4 shrink-0 accent-emerald-600"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="space-y-2">
-            <div className="flex items-center justify-between pb-1 pt-1">
-              <div className="flex items-center gap-2">
-                <h4 className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-white">
-                  Nội dung trích xuất
-                </h4>
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-200 dark:border-emerald-800">
-                  {parseResult.totalChapters} chương
-                </span>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <h4 className="font-bold text-sm text-zinc-900 dark:text-white">
+                Xem trước chương
+              </h4>
 
               <div className="flex items-center gap-2">
                 <button
@@ -1177,7 +1187,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 {/* Left section: Status & Details */}
                 <div className="text-xs min-w-0 flex items-center gap-3">
-                  {isSaving || savingProgress.active ? (
+                  {isSaving || savingProgress.active || savingProgress.isSuccess ? (
                     savingProgress.isSuccess ? (
                       <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center flex-shrink-0 animate-in zoom-in-75 shadow-md shadow-emerald-500/30">
                         <Check className="w-5 h-5 stroke-[2.5]" />
@@ -1194,13 +1204,13 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                   )}
 
                   <div className="min-w-0">
-                    {isSaving || savingProgress.active ? (
+                    {isSaving || savingProgress.active || savingProgress.isSuccess ? (
                       <div>
                         <div className="font-bold text-sm flex items-center gap-2">
                           <span className={savingProgress.isSuccess ? "text-emerald-400" : "text-white"}>
                             {savingProgress.isSuccess
-                              ? `Đã nạp ${parseResult.totalChapters} chương`
-                              : `Đang nạp ${parseResult.totalChapters} chương...`}
+                              ? `Đã nạp ${savingProgress.totalChapters} chương`
+                              : `Đang nạp ${savingProgress.totalChapters} chương...`}
                           </span>
                         </div>
                         <p className="text-emerald-400/90 text-xs mt-0.5 truncate font-medium">
@@ -1209,12 +1219,16 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                       </div>
                     ) : (
                       <div>
-                        <div className="font-bold text-sm text-white">
-                          Xác nhận nạp {parseResult.totalChapters} chương
+                        <div aria-live="polite" aria-atomic="true">
+                          <p className="font-bold text-sm text-white">
+                            Sẽ lưu {savedVolumeCount} mục lục và {ungroupedChapterCount} chương lẻ
+                          </p>
+                          {groupedChapterCount > 0 && (
+                            <p className="text-zinc-300 text-xs mt-0.5">
+                              {groupedChapterCount} chương trong mục lục
+                            </p>
+                          )}
                         </div>
-                        <p className="text-zinc-400 text-xs mt-0.5">
-                          {savedVolumeCount} mục lục · {ungroupedChapterCount} chương lẻ
-                        </p>
                         <p className="text-zinc-400 text-xs mt-0.5 truncate">
                           {targetMode === "new" ? (
                             "Tạo truyện mới trên hệ thống"

@@ -23,6 +23,7 @@ export const VolumeList: React.FC<VolumeListProps> = ({
   };
 
   const normalizedQuery = searchChapterQuery.toLowerCase().trim();
+  const hasReadableChapters = volumes.some((volume) => volume.chapters.some((chapter) => chapter.isActive !== false));
 
   // Filter and sort chapters per volume
   const processedVolumes = volumes.map((volume) => {
@@ -108,16 +109,18 @@ export const VolumeList: React.FC<VolumeListProps> = ({
       <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80 pt-1">
         {totalFilteredCount === 0 ? (
           <div className="py-8 text-center text-xs sm:text-sm text-zinc-400 dark:text-zinc-500">
-            Không tìm thấy chương nào phù hợp với từ khóa
+            {hasReadableChapters
+              ? "Không tìm thấy chương nào phù hợp với từ khóa"
+              : "Truyện chưa có chương để đọc"}
           </div>
         ) : (
           orderedVolumes.map((volume) => {
-            if (searchChapterQuery && volume.filteredChapters.length === 0) {
+            if (normalizedQuery && volume.filteredChapters.length === 0) {
               return null;
             }
 
             const isUngrouped = volume.id === UNGROUPED_CHAPTERS_ID;
-            const isExpanded = isUngrouped || !!searchChapterQuery || !!expandedVolumeIds[volume.id];
+            const isExpanded = isUngrouped || !!normalizedQuery || !!expandedVolumeIds[volume.id];
 
             return (
               <div key={volume.id} className="py-1">
