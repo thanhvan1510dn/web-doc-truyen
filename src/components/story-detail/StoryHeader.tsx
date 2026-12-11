@@ -34,7 +34,7 @@ export const StoryHeader: React.FC<StoryHeaderProps> = ({
           <img
             src={story.coverImage}
             alt={story.title}
-            className="w-24 sm:w-36 md:w-48 lg:w-56 aspect-[3/4] object-cover rounded-2xl shadow-md bg-gray-100 dark:bg-slate-700"
+            className="w-24 sm:w-36 md:w-48 lg:w-56 aspect-[3/4] object-contain rounded-2xl shadow-md bg-gray-100 dark:bg-slate-700"
           />
           {story.coverCredit && (
             <p className="text-xs text-gray-500 dark:text-slate-400 text-center w-24 sm:w-36 md:w-48 lg:w-56">

@@ -24,11 +24,11 @@ export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked
         onClick={() => onSelectStory(story.id)}
         className="flex w-full flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
       >
-        <div className="relative aspect-square w-full overflow-hidden bg-stone-100 dark:bg-slate-700">
+        <div className="relative aspect-[3/4] w-full overflow-hidden bg-stone-100 dark:bg-slate-700">
           <img
             src={story.coverImage}
             alt=""
-            className="h-full w-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.035]"
+            className="absolute inset-0 h-full w-full object-contain"
             loading="lazy"
           />
           {story.readingLock && (
