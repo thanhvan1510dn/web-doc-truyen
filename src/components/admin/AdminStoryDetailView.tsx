@@ -72,8 +72,12 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
   const namedVolumes = story?.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID) || [];
   const chapterIds = story?.volumes.flatMap((volume) => volume.chapters.map((chapter) => chapter.id)) || [];
+  const looseChapterIds = new Set(
+    story?.volumes.find((volume) => volume.id === UNGROUPED_CHAPTERS_ID)?.chapters.map((chapter) => chapter.id)
+  );
   const currentSelection = chapterIds.filter((id) => selectedChapterIds.has(id));
   const allChaptersSelected = chapterIds.length > 0 && currentSelection.length === chapterIds.length;
+  const looseDeleteCount = deleteChapterTarget?.ids.filter((id) => looseChapterIds.has(id)).length ?? 0;
 
   const loadStory = async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -726,21 +730,26 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
           {chapterIds.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs">
-              <label className="flex cursor-pointer items-center gap-2 font-medium text-zinc-700">
-                <input
-                  type="checkbox"
-                  aria-label="Chọn tất cả chương"
-                  checked={allChaptersSelected}
-                  ref={(element) => {
-                    if (element) element.indeterminate = currentSelection.length > 0 && !allChaptersSelected;
-                  }}
-                  onChange={() => setSelectedChapterIds(new Set(allChaptersSelected ? [] : chapterIds))}
-                  className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
-                />
-                {currentSelection.length > 0
-                  ? `Đã chọn ${currentSelection.length} / ${chapterIds.length} chương`
-                  : `Chọn tất cả (${chapterIds.length} chương)`}
-              </label>
+              <div className="space-y-1">
+                <label className="flex cursor-pointer items-center gap-2 font-medium text-zinc-700">
+                  <input
+                    type="checkbox"
+                    aria-label="Chọn toàn bộ chương của truyện"
+                    checked={allChaptersSelected}
+                    ref={(element) => {
+                      if (element) element.indeterminate = currentSelection.length > 0 && !allChaptersSelected;
+                    }}
+                    onChange={() => setSelectedChapterIds(new Set(allChaptersSelected ? [] : chapterIds))}
+                    className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                  />
+                  {currentSelection.length > 0
+                    ? `Đã chọn ${currentSelection.length} / ${chapterIds.length} chương`
+                    : `Chọn toàn bộ ${chapterIds.length} chương của truyện`}
+                </label>
+                <p className="text-zinc-500">
+                  {chapterIds.length - looseChapterIds.size} chương trong mục lục · {looseChapterIds.size} chương lẻ
+                </p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {currentSelection.length > 0 && (
                   <button
@@ -757,7 +766,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                   className="flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Xoá tất cả chương
+                  Xoá toàn bộ chương của truyện
                 </button>
               </div>
             </div>
@@ -952,7 +961,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                         ) : (
                           <div className="flex items-center gap-1.5 min-w-0">
                             <h4 className="font-semibold text-xs sm:text-sm text-zinc-900 group-hover/vol:text-black transition-colors truncate">
-                              {isUngrouped ? "Chương chưa xếp mục lục" : volume.title}
+                              {isUngrouped ? "Chương lẻ" : volume.title}
                             </h4>
                             <span className="text-[11px] font-normal text-zinc-400 flex-shrink-0">
                               ({volume.chapters.length})
@@ -1280,13 +1289,18 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
             <div className="text-center space-y-1">
               <h3 id="delete-chapters-title" className="text-sm font-bold text-zinc-900">
-                {deleteChapterTarget.all ? "Xoá tất cả chương?" : "Xác nhận xoá chương?"}
+                {deleteChapterTarget.all ? "Xoá toàn bộ chương của truyện?" : "Xác nhận xoá chương?"}
               </h3>
               <p className="text-xs text-zinc-500">
                 {deleteChapterTarget.title
                   ? <>Xoá vĩnh viễn chương <strong>{deleteChapterTarget.title}</strong>?</>
                   : <>Xoá vĩnh viễn <strong>{deleteChapterTarget.ids.length} chương</strong> của truyện <strong>{story.title}</strong>?</>}
               </p>
+              {!deleteChapterTarget.title && (
+                <p className="text-xs text-rose-700">
+                  Gồm {deleteChapterTarget.ids.length - looseDeleteCount} chương trong mục lục và {looseDeleteCount} chương lẻ.
+                </p>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2">

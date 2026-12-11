@@ -120,25 +120,22 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
   const doneEntries = entries.filter((e) => e.status === "done" && e.result);
   if (doneEntries.length === 0) return null;
 
-  // Nếu chỉ có 1 tệp, giữ nguyên kết quả bóc tách chuẩn xác của tệp đó
-  if (doneEntries.length === 1) {
-    return doneEntries[0].result!;
-  }
-
-  // Multiple files with chapter ranges can supply volume boundaries for the batch.
-  // Keep separately uploaded chapters and automatic text chunks loose.
-  const fileVolumes = doneEntries.map((entry) => entry.result!.volumes);
-  const rangeVolumes = fileVolumes.map((volumes) => {
-    if (volumes.some((volume) => !volume.ungrouped)) return [];
-    return volumes.filter((volume) => {
+  // Each file can supply a volume when it contains multiple recognized chapters.
+  // Plain text chunks and individual chapters without a source volume stay loose.
+  const results = doneEntries.map(({ result }) => {
+    const parsed = result!;
+    const volumes = parsed.volumes.map((volume) => {
+      if (!volume.ungrouped || !volume.hasChapterHeadings) return volume;
       const { min, max } = getVolumeRange(volume);
-      return volume.hasChapterHeadings && min < max;
+      return min < max ? { ...volume, ungrouped: false } : volume;
     });
+    return { ...parsed, volumes };
   });
-  const useFileRanges = rangeVolumes.filter((volumes) => volumes.length > 0).length >= 2;
-  const rawVolumes = fileVolumes.flatMap((volumes, index) => volumes.map((volume) => ({
+
+  if (results.length === 1) return results[0];
+
+  const rawVolumes = results.flatMap(({ volumes }) => volumes.map((volume) => ({
     ...volume,
-    ungrouped: volume.ungrouped && !(useFileRanges && rangeVolumes[index].includes(volume)),
     chapters: [...volume.chapters].sort((a, b) => a.number - b.number),
   })));
 
@@ -182,9 +179,9 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
   );
 
   return {
-    fileType: doneEntries[0].result!.fileType,
+    fileType: results[0].fileType,
     fileName: doneEntries.map((e) => e.file.name).join(", "),
-    detectedTitle: doneEntries[0].result!.detectedTitle,
+    detectedTitle: results[0].detectedTitle,
     totalVolumes: finalVolumes.length,
     totalChapters,
     totalWords,
