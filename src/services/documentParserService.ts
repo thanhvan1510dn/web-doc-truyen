@@ -19,6 +19,8 @@ export interface ParsedVolume {
   number: number;
   title: string;
   chapters: ParsedChapter[];
+  // A preview section synthesized from chapters with no source grouping.
+  ungrouped?: boolean;
 }
 
 export interface DocumentParseResult {
@@ -127,26 +129,6 @@ export class DocumentParserService {
       volumes = this.parseFromPDFBookmarks(resolvedOutline, pageTexts, numPages);
     }
 
-    if (volumes.length === 1 && volumes[0].chapters.length >= 50) {
-      const cleanName = file.name.replace(/\.(pdf|docx|txt)$/i, "").trim();
-      const nameRange = cleanName.match(/[\(\[【]\s*(\d{1,5})\s*[-–—~至到]\s*(\d{1,5})\s*[\)\]】]/);
-      const chapNums = volumes[0].chapters.map((c) => c.number).filter((n) => typeof n === "number" && n > 0);
-      const minNum = chapNums.length > 0 ? Math.min(...chapNums) : 0;
-      const maxNum = chapNums.length > 0 ? Math.max(...chapNums) : 0;
-      const isExplicitRange = !!(nameRange && Math.abs(parseInt(nameRange[1], 10) - minNum) <= 2 && Math.abs(parseInt(nameRange[2], 10) - maxNum) <= 2);
-
-      if (!isExplicitRange) {
-        const partitioned = partitionChaptersByCanonArcs(volumes[0].chapters);
-        if (partitioned && partitioned.length > 1) {
-          volumes = partitioned.map((p, idx) => ({
-            number: idx + 1,
-            title: p.title,
-            chapters: p.chapters,
-          }));
-        }
-      }
-    }
-
     if (volumes.length === 0 || volumes.every((v) => v.chapters.length === 0)) {
       volumes = this.parseDocumentLines(pageTexts.join("\n"));
     }
@@ -238,7 +220,9 @@ export class DocumentParserService {
           });
 
           // Kiểm tra xem các tab có phải là từng chương riêng lẻ (ví dụ Phiên ngoại 1, Phiên ngoại 2...)
-          const allTabsSingleChapter = parsedSections.every((s) => s.chapters.length <= 1);
+          const allTabsSingleChapter = parsedSections.every(
+            (section) => section.chapters.length <= 1 && section.parsedVols.every((volume) => volume.ungrouped)
+          );
 
           if (allTabsSingleChapter) {
             // Gom tất cả các tab thành 1 Mục lục chuẩn (ví dụ Mục lục "Phiên ngoại")
@@ -271,10 +255,15 @@ export class DocumentParserService {
               number: 1,
               title: volTitle,
               chapters: allChaps,
+              ungrouped: true,
             });
           } else {
             // Mỗi tab là một Mục lục độc lập (chứa nhiều chương, như từng Vị diện)
             parsedSections.forEach((sec) => {
+              if (sec.parsedVols.some((volume) => !volume.ungrouped)) {
+                volumes.push(...sec.parsedVols);
+                return;
+              }
               if (sec.chapters.length > 0) {
                 sec.chapters.sort((a, b) => {
                   if (a.number && b.number && a.number !== b.number) {
@@ -616,6 +605,7 @@ export class DocumentParserService {
             number: volumes.length + 1,
             title: "Mục lục 1",
             chapters: [],
+            ungrouped: true,
           };
           volumes.push(currentVolume);
         }
@@ -680,6 +670,7 @@ export class DocumentParserService {
             number: 1,
             title: "Mục lục 1",
             chapters: fallbackChapters,
+            ungrouped: true,
           },
         ];
       }
@@ -765,9 +756,9 @@ export class DocumentParserService {
         .trim();
 
       const cleaned = trimmed
-        .replace(/^[\s\p{Emoji}\p{Extended_Pictographic}✔️☑️✅✓•*~_\-]{1,15}\s*/u, "")
+        .replace(/^[\s\p{Extended_Pictographic}✔️☑️✅✓•*~_\-]{1,15}\s*/u, "")
         .replace(/^[【\[\(]\s*[✔️☑️✅✓vxX\-*•\s]+\s*[】\]\)]\s*/u, "")
-        .replace(/[\s\p{Emoji}\p{Extended_Pictographic}✔️☑️✅✓•*~_\-]+$/u, "")
+        .replace(/[\s\p{Extended_Pictographic}✔️☑️✅✓•*~_\-]+$/u, "")
         .trim();
 
       return cleaned.length > 0 ? cleaned : trimmed;
@@ -906,6 +897,7 @@ export class DocumentParserService {
               number: volumes.length + 1,
               title: "Mục lục 1",
               chapters: [],
+              ungrouped: true,
             };
           }
 
@@ -1006,10 +998,10 @@ export class DocumentParserService {
   ): DocumentParseResult {
     let totalWords = 0;
     let totalChapters = 0;
+    const cleanBaseName = fileName.normalize("NFKC").replace(/\.(pdf|docx|txt)$/i, "").trim();
 
-    if (volumes.length === 1 && volumes[0].chapters.length >= 50) {
-      const cleanName = fileName.replace(/\.(pdf|docx|txt)$/i, "").trim();
-      const nameRange = cleanName.match(/[\(\[【]\s*(\d{1,5})\s*[-–—~至到]\s*(\d{1,5})\s*[\)\]】]/);
+    if (volumes.length === 1 && volumes[0].ungrouped && volumes[0].chapters.length >= 50) {
+      const nameRange = cleanBaseName.match(/[\(\[【]\s*(\d{1,5})\s*[-–—~至到]\s*(\d{1,5})\s*[\)\]】]/);
       const chapNums = volumes[0].chapters.map((c) => c.number).filter((n) => typeof n === "number" && n > 0);
       const minNum = chapNums.length > 0 ? Math.min(...chapNums) : 0;
       const maxNum = chapNums.length > 0 ? Math.max(...chapNums) : 0;
@@ -1022,56 +1014,37 @@ export class DocumentParserService {
             number: idx + 1,
             title: p.title,
             chapters: p.chapters,
+            ungrouped: true,
           }));
         }
       }
     }
 
+    const fileNameHasInfo = cleanBaseName && !/^(?:document|untitled|tài liệu|tệp|file)\b/i.test(cleanBaseName);
+    const fileNameArc = cleanBaseName.match(/[\(\[【]\s*\d{1,5}\s*[-–—~至到]\s*\d{1,5}\s*[\)\]】]\s*(.+)$/)?.[1].trim();
+    const isPureRangeFileName = /^[\(\[【]?\s*\d{1,5}\s*[-–—~至到]\s*\d{1,5}\s*[\)\]】]?$/.test(cleanBaseName);
+
     volumes.forEach((vol, vIdx) => {
       vol.number = vIdx + 1;
 
-      // Smart naming for volume if title is missing, empty, or generic fallback ("Mục lục X", bare "(min-max)")
-      const cleanBaseName = fileName.normalize("NFKC").replace(/\.(pdf|docx|txt)$/i, "").trim();
-      const fileNameHasInfo = cleanBaseName && !/^(?:document|untitled|tài liệu|tệp|file)\b/i.test(cleanBaseName);
+      // Keep titles from the source. Suggest names for preview sections only.
+      if (vol.ungrouped) {
+        const chapterNumbers = vol.chapters.map((chapter) => chapter.number).filter((number) => number > 0);
+        if (chapterNumbers.length > 0) {
+          const min = Math.min(...chapterNumbers);
+          const max = Math.max(...chapterNumbers);
+          const arc = this.detectArcNameFromChapters(vol.chapters) || (volumes.length === 1 ? fileNameArc : "");
 
-      if (vol.chapters.length > 0) {
-        const chapNumbers = vol.chapters.map((c) => c.number).filter((n) => typeof n === "number" && n > 0);
-        if (chapNumbers.length > 0) {
-          const minCh = Math.min(...chapNumbers);
-          const maxCh = Math.max(...chapNumbers);
-          const fromChaps = this.detectArcNameFromChapters(vol.chapters);
-          const isBare = !vol.title || /^Mục\s*lục\s*\d+$/i.test(vol.title.trim()) || /^\(\d+-\d+\)$/.test(vol.title.trim());
-
-          const fileNameRange = cleanBaseName.match(/[\(\[【]\s*\d{1,5}\s*[-–—~至到]\s*\d{1,5}\s*[\)\]】]\s*(.+)$/);
-          const fileNameArc = fileNameRange ? fileNameRange[1].trim() : "";
-          const isPureRangeFileName = /^[\(\[【]?\s*\d{1,5}\s*[-–—~至到]\s*\d{1,5}\s*[\)\]】]?$/.test(cleanBaseName);
-
-          // 1. Tên vị diện nhận diện trực tiếp từ chính tiêu đề các chương con (ví dụ "Nhiệm vụ đặc thù (1)")
-          if (fromChaps) {
-            vol.title = `(${minCh}-${maxCh}) ${fromChaps}`;
-          // 2. Tên vị diện được người dùng đặt tường minh trong tên tệp (ví dụ "(3131-3144) Nhiệm vụ đặc thù.txt")
-          } else if (fileNameArc && volumes.length === 1) {
-            vol.title = `(${minCh}-${maxCh}) ${fileNameArc}`;
-          // 3. Nếu tên tệp thuần là số chương (ví dụ "(3078-3100)" hay "(2824-2838)"):
-          // Tuyệt đối giữ nguyên định dạng số, KHÔNG tự ý gán tên vị diện từ điển vào!
-          } else if (isPureRangeFileName) {
-            vol.title = minCh === maxCh ? `Chương ${minCh}` : `(${minCh}-${maxCh})`;
-          // 4. Nếu tệp đơn lẻ có tiêu đề tùy chỉnh (ví dụ "(Phiên ngoại).txt", "Phiên ngoại.txt"):
-          // Ưu tiên sử dụng chính tên tệp do người dùng đặt!
-          } else if (volumes.length === 1 && fileNameHasInfo) {
+          if (arc) {
+            vol.title = `(${min}-${max}) ${arc}`;
+          } else if (volumes.length === 1 && fileNameHasInfo && !isPureRangeFileName) {
             vol.title = cleanBaseName;
-          // 5. Nếu mục lục không có tên / mang tên mặc định bare:
-          } else if (isBare) {
-            vol.title = minCh === maxCh ? `Chương ${minCh}` : `(${minCh}-${maxCh})`;
           } else {
-            vol.title = minCh === maxCh ? `Chương ${minCh}` : `(${minCh}-${maxCh})`;
+            vol.title = min === max ? `Chương ${min}` : `(${min}-${max})`;
           }
-        } else if (!vol.title || !vol.title.trim()) {
-          vol.title = (volumes.length === 1 && fileNameHasInfo) ? cleanBaseName : `Mục lục ${vIdx + 1}`;
         }
-      } else if (!vol.title || !vol.title.trim()) {
-        vol.title = (volumes.length === 1 && fileNameHasInfo) ? cleanBaseName : `Mục lục ${vIdx + 1}`;
       }
+      if (!vol.title.trim()) vol.title = `Mục lục ${vol.number}`;
 
       vol.chapters.forEach((chap) => {
         chap.wordCount = chap.content.trim().split(/\s+/).filter(Boolean).length;

@@ -1,6 +1,6 @@
 import { Story, Chapter, Volume, UNGROUPED_CHAPTERS_ID } from "../types/story";
 import { CreateStoryDto, UpdateStoryDto, CreateChapterDto, UpdateChapterDto, StoryFilterParams } from "../types/api";
-import { ParsedVolume } from "./documentParserService";
+import type { ParsedChapter, ParsedVolume } from "./documentParserService";
 import { MOCK_STORIES } from "../data/mockStories";
 import { db } from "./firebase";
 import { 
@@ -68,24 +68,19 @@ export function getChapterVolumeScope(title: string): string {
 function convertParsedVolumes(parsedVolumes: ParsedVolume[], now: string): Volume[] {
   return parsedVolumes.map((volume, index) => {
     const id = "vol_" + Date.now() + "_" + index + "_" + Math.random().toString(36).substring(2, 6);
+    const target = { id, title: volume.title };
     return {
-      id,
+      ...target,
       number: volume.number || index + 1,
-      title: volume.title,
-      chapters: volume.chapters.map((chapter, chapterIndex) => ({
-        id: "chap_" + id.slice(4) + "_" + chapterIndex,
-        number: chapter.number || chapterIndex + 1,
-        title: chapter.title,
-        wordCount: chapter.wordCount || chapter.content?.trim().split(/\s+/).filter(Boolean).length || 0,
-        content: chapter.content || "",
-        volumeId: id,
-        volumeTitle: volume.title,
-        createdAt: now,
-        updatedAt: now,
-        isActive: true,
-      })),
+      chapters: volume.chapters.map((chapter, chapterIndex) => createImportedChapter(
+        chapter, chapter.number || chapterIndex + 1, target, "chap_" + id.slice(4) + "_" + chapterIndex, now
+      )),
     };
   });
+}
+
+function getLooseChapterKey(scope: string, number: number, title: string): string {
+  return JSON.stringify([scope, number, normalizeChapterTitle(title)]);
 }
 
 function mergeUngroupedChapters(volumes: Volume[], incoming: Volume[]): void {
@@ -93,7 +88,7 @@ function mergeUngroupedChapters(volumes: Volume[], incoming: Volume[]): void {
 
   const ungrouped = findOrCreateUngroupedVolume(volumes);
   const key = (chapter: Chapter) =>
-    JSON.stringify([chapter.sourceExtraVolume || "", chapter.number, normalizeChapterTitle(chapter.title)]);
+    getLooseChapterKey(chapter.sourceExtraVolume || "", chapter.number, chapter.title);
   const existing = new Map(ungrouped.chapters.map((chapter) => [key(chapter), chapter]));
   for (const volume of incoming) {
     const scope = getChapterVolumeScope(volume.title);
@@ -114,6 +109,38 @@ function mergeUngroupedChapters(volumes: Volume[], incoming: Volume[]): void {
       }
     }
   }
+}
+
+function splitParsedVolumes(volumes: ParsedVolume[], withoutVolumes: boolean) {
+  return withoutVolumes
+    ? { grouped: [], loose: volumes }
+    : { grouped: volumes.filter((volume) => !volume.ungrouped), loose: volumes.filter((volume) => volume.ungrouped) };
+}
+
+function createImportedChapter(
+  chapter: ParsedChapter,
+  number: number,
+  volume: Pick<Volume, "id" | "title">,
+  id: string,
+  now: string,
+  previous?: Chapter
+): Chapter {
+  const content = chapter.content || previous?.content || "";
+  const wordCount = chapter.content
+    ? chapter.content.trim().split(/\s+/).filter(Boolean).length
+    : previous?.wordCount ?? 0;
+  return {
+    id: previous?.id ?? id,
+    number,
+    title: chapter.title,
+    wordCount: chapter.wordCount || wordCount,
+    content,
+    volumeId: volume.id,
+    volumeTitle: volume.title,
+    createdAt: previous?.createdAt ?? now,
+    updatedAt: now,
+    isActive: previous?.isActive ?? true,
+  };
 }
 
 export function deduplicateVolumes(volumes: Volume[], keepEmpty = false): Volume[] {
@@ -1184,17 +1211,27 @@ class StoryStorageService {
     await new Promise((r) => setTimeout(r, 20));
 
     const now = new Date().toISOString();
+    const { grouped, loose } = splitParsedVolumes(parsedVolumes, withoutVolumes);
 
     story = structuredClone(story);
-    if (withoutVolumes) {
-      if (replaceExisting) story.volumes = [];
-      mergeUngroupedChapters(story.volumes, convertParsedVolumes(parsedVolumes, now));
-    } else if (replaceExisting) {
-      story.volumes = deduplicateVolumes(convertParsedVolumes(parsedVolumes, now));
-    } else {
+    if (replaceExisting) {
+      story.volumes = deduplicateVolumes(convertParsedVolumes(grouped, now));
+    } else if (grouped.length > 0) {
       // Gộp thông minh O(N): Pre-index để xử lý tức thì không gây nghẽn CPU
       const ungrouped = story.volumes.find((vol) => vol.id === UNGROUPED_CHAPTERS_ID);
       const currentVolumes = story.volumes.filter((vol) => vol.id !== UNGROUPED_CHAPTERS_ID);
+      const looseKey = (chapter: Chapter) => getLooseChapterKey(chapter.sourceExtraVolume || "", chapter.number, chapter.title);
+      const looseByKey = new Map(ungrouped?.chapters.map((chapter) => [looseKey(chapter), chapter]));
+      const movedLooseKeys = new Set<string>();
+      const takeLooseChapter = (chapter: ParsedChapter, number: number, scope: string) => {
+        const key = getLooseChapterKey(scope, number, chapter.title);
+        const previous = looseByKey.get(key);
+        if (previous) {
+          movedLooseKeys.add(key);
+          looseByKey.delete(key);
+        }
+        return previous;
+      };
 
       // Pre-index existing volumes metadata for instant matching
       const existingVolMeta = currentVolumes.map((v) => {
@@ -1211,7 +1248,7 @@ class StoryStorageService {
       const targetVolByChapNum = new Map<string, string>();
       const targetVolByChapTitle = new Map<string, string>();
 
-      parsedVolumes.forEach((pv, vIdx) => {
+      grouped.forEach((pv, vIdx) => {
         const normalizedPvTitle = (pv.title || "").trim().toLowerCase();
         const scope = getChapterVolumeScope(pv.title);
         
@@ -1266,6 +1303,7 @@ class StoryStorageService {
           pv.chapters.forEach((newCh, cIdx) => {
             const chapNum = newCh.number || cIdx + 1;
             const normT = normalizeChapterTitle(newCh.title);
+            const looseChapter = takeLooseChapter(newCh, chapNum, scope);
             
             const existingChap = existingChapterMap.get(chapNum) || (normT ? existingChapterMap.get(normT) : undefined);
 
@@ -1277,18 +1315,10 @@ class StoryStorageService {
               existingChap.updatedAt = now;
             } else {
               // Thêm chương con mới vào mục lục này
-              const createdChap: Chapter = {
-                id: "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6),
-                number: chapNum,
-                title: newCh.title,
-                wordCount: newCh.wordCount || (newCh.content ? newCh.content.trim().split(/\s+/).length : 0),
-                content: newCh.content || "",
-                volumeId: existingVol.id,
-                volumeTitle: pv.title || existingVol.title,
-                createdAt: now,
-                updatedAt: now,
-                isActive: true,
-              };
+              const id = "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6);
+              const createdChap = createImportedChapter(
+                newCh, chapNum, { id: existingVol.id, title: pv.title || existingVol.title }, id, now, looseChapter
+              );
               updatedChapters.push(createdChap);
               if (chapNum > 0) existingChapterMap.set(chapNum, createdChap);
               if (normT) existingChapterMap.set(normT, createdChap);
@@ -1321,18 +1351,10 @@ class StoryStorageService {
               const normT = normalizeChapterTitle(ch.title);
               if (chapNum > 0) targetVolByChapNum.set(`${scope}\0${chapNum}`, volumeId);
               if (normT) targetVolByChapTitle.set(`${scope}\0${normT}`, volumeId);
-              return {
-                id: "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6),
-                number: chapNum,
-                title: ch.title,
-                wordCount: ch.wordCount || (ch.content ? ch.content.trim().split(/\s+/).length : 0),
-                content: ch.content || "",
-                volumeId: volumeId,
-                volumeTitle: assignedTitle,
-                createdAt: now,
-                updatedAt: now,
-                isActive: true,
-              };
+              const id = "chap_" + Date.now() + "_" + vIdx + "_" + cIdx + "_" + Math.random().toString(36).substring(2, 6);
+              return createImportedChapter(
+                ch, chapNum, { id: volumeId, title: assignedTitle }, id, now, takeLooseChapter(ch, chapNum, scope)
+              );
             }),
           };
           currentVolumes.push(newVol);
@@ -1365,8 +1387,12 @@ class StoryStorageService {
 
       // Chạy qua bộ lọc làm sạch toàn bộ truyện (Deduplicate)
       story.volumes = deduplicateVolumes(nonEmptyVolumes);
-      if (ungrouped) story.volumes.push(ungrouped);
+      if (ungrouped) {
+        ungrouped.chapters = ungrouped.chapters.filter((chapter) => !movedLooseKeys.has(looseKey(chapter)));
+        if (ungrouped.chapters.length > 0) story.volumes.push(ungrouped);
+      }
     }
+    mergeUngroupedChapters(story.volumes, convertParsedVolumes(loose, now));
 
     // Re-index all volumes sequentially 1..N and sort chapters in each volume
     story.volumes.forEach((vol, idx) => {
@@ -1399,9 +1425,9 @@ class StoryStorageService {
     const now = new Date().toISOString();
     const storyId = "story_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7);
 
-    const converted = convertParsedVolumes(parsedVolumes, now);
-    const volumes: Volume[] = withoutVolumes ? [] : deduplicateVolumes(converted);
-    if (withoutVolumes) mergeUngroupedChapters(volumes, converted);
+    const { grouped, loose } = splitParsedVolumes(parsedVolumes, withoutVolumes);
+    const volumes = deduplicateVolumes(convertParsedVolumes(grouped, now));
+    mergeUngroupedChapters(volumes, convertParsedVolumes(loose, now));
 
     const newStory: Story = {
       id: storyId,

@@ -17,6 +17,7 @@ interface AdminPDFUploadStudioProps {
 
 // --- per-file parse state ---
 type FileParseStatus = "pending" | "parsing" | "done" | "error";
+type ChapterGrouping = "auto" | "grouped" | "ungrouped";
 
 interface FileEntry {
   id: string; // unique per entry
@@ -67,7 +68,7 @@ function consolidateAdjacentVolumes(vols: ParsedVolume[]): ParsedVolume[] {
 
     const currentScope = getChapterVolumeScope(current.title);
     const nextScope = getChapterVolumeScope(next.title);
-    if (currentScope !== nextScope) {
+    if (currentScope !== nextScope || Boolean(current.ungrouped) !== Boolean(next.ungrouped)) {
       result.push(current);
       current = next;
       continue;
@@ -76,8 +77,9 @@ function consolidateAdjacentVolumes(vols: ParsedVolume[]): ParsedVolume[] {
     const isSameArc = !!(curArc && nextArc && curArc === nextArc && nextRange.min - curRange.max <= 3);
     const isOrphanMerge = (current.chapters.length <= 2 || next.chapters.length <= 2) && (nextRange.min - curRange.max <= 1);
     const isOverlapping = nextRange.min <= curRange.max;
+    const isSameGroup = current.title.toLowerCase() === next.title.toLowerCase() && isOverlapping;
 
-    if (isSameArc || isOrphanMerge || isOverlapping) {
+    if (isSameArc || isSameGroup || (current.ungrouped && (isOrphanMerge || isOverlapping))) {
       // Merge next into current
       const chapterMap = new Map<number, any>();
       current.chapters.forEach((c) => chapterMap.set(c.number, c));
@@ -137,13 +139,19 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
   // Loại bỏ chương trùng lặp (nếu trùng số chương, ưu tiên file xuất hiện sau)
   const chapSeen = new Set<string>();
   const dedupedVolumes: ParsedVolume[] = [];
+  const groupedChapterKeys = new Set(
+    consolidatedVolumes.filter((vol) => !vol.ungrouped).flatMap((vol) => {
+      const scope = getChapterVolumeScope(vol.title);
+      return vol.chapters.map((chapter) => `${scope}\0${chapter.number}`);
+    })
+  );
 
   for (let i = consolidatedVolumes.length - 1; i >= 0; i--) {
     const vol = consolidatedVolumes[i];
     const scope = getChapterVolumeScope(vol.title);
     const dedupedChapters = vol.chapters.filter((c) => {
       const key = `${scope}\0${c.number}`;
-      if (chapSeen.has(key)) return false;
+      if (chapSeen.has(key) || (vol.ungrouped && groupedChapterKeys.has(key))) return false;
       chapSeen.add(key);
       return true;
     });
@@ -191,7 +199,14 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
   const [targetMode, setTargetMode] = useState<"new" | "existing">(storyId ? "existing" : "new");
   const [selectedStoryId, setSelectedStoryId] = useState<string>(storyId || "");
   const [replaceExisting, setReplaceExisting] = useState(false);
-  const [keepVolumes, setKeepVolumes] = useState(false);
+  const [chapterGrouping, setChapterGrouping] = useState<ChapterGrouping>("auto");
+  const importVolumes = chapterGrouping === "auto"
+    ? parseResult?.volumes
+    : parseResult?.volumes.map((volume) => ({ ...volume, ungrouped: chapterGrouping === "ungrouped" }));
+  const savedVolumeCount = importVolumes?.filter((volume) => !volume.ungrouped).length ?? 0;
+  const ungroupedChapterCount = importVolumes?.reduce(
+    (count, volume) => count + (volume.ungrouped ? volume.chapters.length : 0), 0
+  ) ?? 0;
 
   // New Story Form (khi không có storyId)
   const [newStoryTitle, setNewStoryTitle] = useState("");
@@ -309,6 +324,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     if (valid.length === 0) return;
 
     setParseResult(null);
+    setSavingProgress((previous) => ({ ...previous, isSuccess: false }));
+    if (fileEntries.length === 0) setChapterGrouping("auto");
 
     const newEntries: FileEntry[] = valid.map((f) => ({
       id: `${f.name}-${f.size}-${Date.now()}-${Math.random()}`,
@@ -374,14 +391,14 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
 
         if (done.length === 1 && merged.detectedTitle) {
           setNewStoryTitle(merged.detectedTitle);
-          setNewStoryDesc(`Tác phẩm gồm ${merged.totalVolumes} Mục lục trích xuất từ ${done[0].file.name}`);
+          setNewStoryDesc(`Tác phẩm gồm ${merged.totalChapters} chương trích xuất từ ${done[0].file.name}`);
         } else if (done.length > 1 && !newStoryTitle.trim()) {
           const commonTitle = stories.length > 0 ? stories[0].title : (merged.detectedTitle || "Bút Ký Phản Công");
           setNewStoryTitle(commonTitle);
-          setNewStoryDesc(`Tác phẩm gồm ${merged.totalVolumes} Mục lục gộp từ ${done.length} tệp.`);
+          setNewStoryDesc(`Tác phẩm gồm ${merged.totalChapters} chương gộp từ ${done.length} tệp.`);
         }
 
-        toast.success(`Đã nạp ${done.length} tệp · ${merged.totalVolumes} Mục lục · ${merged.totalChapters} chương`);
+        toast.success(`Đã đọc ${done.length} tệp · ${merged.totalChapters} chương`);
       }
     }
   }, [fileEntries]);
@@ -447,6 +464,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     setFileEntries([]);
     setSelectedFileIds(new Set());
     setParseResult(null);
+    setSavingProgress((previous) => ({ ...previous, isSuccess: false }));
+    setChapterGrouping("auto");
     setExpandedVolIds({});
     setEditingVolNumber(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -473,7 +492,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
   const handleSaveVolTitle = (volNumber: number) => {
     if (!parseResult || !editingVolTitle.trim()) return;
     const updated = parseResult.volumes.map((v) =>
-      v.number === volNumber ? { ...v, title: editingVolTitle.trim() } : v
+      v.number === volNumber ? { ...v, title: editingVolTitle.trim(), ungrouped: false } : v
     );
     setParseResult({ ...parseResult, volumes: updated });
     setEditingVolNumber(null);
@@ -506,7 +525,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     const newVolumes: ParsedVolume[] = [];
     parseResult.volumes.forEach((v) => {
       if (v.number < volNumber) newVolumes.push(v);
-      else if (v.number === volNumber) { newVolumes.push({ ...v, title: updatedKeptTitle, chapters: keptChapters }); newVolumes.push(newVol); }
+      else if (v.number === volNumber) { newVolumes.push({ ...v, title: updatedKeptTitle, chapters: keptChapters, ungrouped: false }); newVolumes.push(newVol); }
       else newVolumes.push({ ...v, number: v.number + 1 });
     });
     newVolumes.forEach((v, idx) => { v.number = idx + 1; });
@@ -519,10 +538,11 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
     const prevVol = parseResult.volumes.find((v) => v.number === volNumber - 1);
     const currVol = parseResult.volumes.find((v) => v.number === volNumber);
     if (!prevVol || !currVol) return;
-    prevVol.chapters.push(...currVol.chapters);
     const remainingVolumes = parseResult.volumes
       .filter((v) => v.number !== volNumber)
-      .map((v, idx) => ({ ...v, number: idx + 1 }));
+      .map((v, idx) => v.number === prevVol.number
+        ? { ...v, number: idx + 1, chapters: [...v.chapters, ...currVol.chapters], ungrouped: false }
+        : { ...v, number: idx + 1 });
     setParseResult({ ...parseResult, totalVolumes: remainingVolumes.length, volumes: remainingVolumes });
     toast.success("Đã gộp vào " + prevVol.title);
   };
@@ -540,7 +560,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
 
   const handleConfirmImport = async () => {
     if (isSaving || preparingCover) return;
-    if (!parseResult || parseResult.totalChapters === 0) {
+    if (!parseResult || !importVolumes || parseResult.totalChapters === 0) {
       toast.error("Chưa có dữ liệu chương");
       return;
     }
@@ -560,7 +580,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
       percent: 10,
       message: "Đang chuẩn bị nạp dữ liệu vào hệ thống...",
       isSuccess: false,
-      totalVolumes: keepVolumes ? parseResult.totalVolumes : 0,
+      totalVolumes: savedVolumeCount,
       totalChapters: parseResult.totalChapters,
     });
 
@@ -578,8 +598,8 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
           status: "Đang ra",
           description: newStoryDesc.trim(),
           isActive: true,
-        }, parseResult.volumes, onProgress, !keepVolumes)
-        : await storyApi.importParsedVolumes(selectedStoryId, parseResult.volumes, replaceExisting, onProgress, !keepVolumes);
+        }, importVolumes, onProgress)
+        : await storyApi.importParsedVolumes(selectedStoryId, importVolumes, replaceExisting, onProgress);
 
       if (!result.success) throw new Error(result.error || "Không thể nạp dữ liệu");
 
@@ -658,7 +678,7 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                   </span>
                   {parseResult && (
                     <span className="text-zinc-500 font-medium">
-                      • {parseResult.totalVolumes} Mục lục ({parseResult.totalChapters} chương)
+                      • {parseResult.totalChapters} chương
                     </span>
                   )}
                   {parsingCount > 0 && (
@@ -947,21 +967,30 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
               </select>
             </div>
           )}
-          <label className="mt-3 flex items-center gap-2 text-xs font-medium">
-            <input type="checkbox" checked={keepVolumes} onChange={(e) => setKeepVolumes(e.target.checked)} />
-            Xếp chương theo mục lục trích xuất từ tệp
-          </label>
         </div>
       )}
 
       {/* 4. DANH SÁCH MỤC LỤC BÓC TÁCH */}
       {parseResult && (
         <>
+          <label className="flex flex-wrap items-center gap-2 text-xs font-medium">
+            Cách xếp chương
+            <select
+              value={chapterGrouping}
+              onChange={(e) => setChapterGrouping(e.target.value as ChapterGrouping)}
+              disabled={isSaving}
+              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+            >
+              <option value="auto">Tự động theo cấu trúc tệp</option>
+              <option value="grouped">Xếp tất cả vào mục lục</option>
+              <option value="ungrouped">Lưu tất cả thành chương lẻ</option>
+            </select>
+          </label>
           <div className="space-y-2">
             <div className="flex items-center justify-between pb-1 pt-1">
               <div className="flex items-center gap-2">
                 <h4 className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-white">
-                  Mục lục bóc tách ({parseResult.volumes.length})
+                  Nội dung trích xuất
                 </h4>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-200 dark:border-emerald-800">
                   {parseResult.totalChapters} chương
@@ -1176,8 +1205,10 @@ export const AdminPDFUploadStudio: React.FC<AdminPDFUploadStudioProps> = ({ stor
                       <div>
                         <div className="font-bold text-sm text-white">
                           Xác nhận nạp {parseResult.totalChapters} chương
-                          {keepVolumes && ` vào ${parseResult.totalVolumes} mục lục`}
                         </div>
+                        <p className="text-zinc-400 text-xs mt-0.5">
+                          {savedVolumeCount} mục lục · {ungroupedChapterCount} chương lẻ
+                        </p>
                         <p className="text-zinc-400 text-xs mt-0.5 truncate">
                           {targetMode === "new" ? (
                             "Tạo truyện mới trên hệ thống"
