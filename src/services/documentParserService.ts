@@ -21,6 +21,7 @@ export interface ParsedVolume {
   chapters: ParsedChapter[];
   // A preview section synthesized from chapters with no source grouping.
   ungrouped?: boolean;
+  hasChapterHeadings?: boolean;
 }
 
 export interface DocumentParseResult {
@@ -256,6 +257,9 @@ export class DocumentParserService {
               title: volTitle,
               chapters: allChaps,
               ungrouped: true,
+              hasChapterHeadings: parsedSections.every(
+                (section) => section.parsedVols.some((volume) => volume.hasChapterHeadings)
+              ),
             });
           } else {
             // Mỗi tab là một Mục lục độc lập (chứa nhiều chương, như từng Vị diện)
@@ -606,6 +610,7 @@ export class DocumentParserService {
             title: "Mục lục 1",
             chapters: [],
             ungrouped: true,
+            hasChapterHeadings: true,
           };
           volumes.push(currentVolume);
         }
@@ -898,6 +903,7 @@ export class DocumentParserService {
               title: "Mục lục 1",
               chapters: [],
               ungrouped: true,
+              hasChapterHeadings: true,
             };
           }
 
@@ -1008,13 +1014,14 @@ export class DocumentParserService {
       const isExplicitRange = !!(nameRange && Math.abs(parseInt(nameRange[1], 10) - minNum) <= 2 && Math.abs(parseInt(nameRange[2], 10) - maxNum) <= 2);
 
       if (!isExplicitRange) {
-        const partitioned = partitionChaptersByCanonArcs(volumes[0].chapters);
+        const source = volumes[0];
+        const partitioned = partitionChaptersByCanonArcs(source.chapters);
         if (partitioned && partitioned.length > 1) {
           volumes = partitioned.map((p, idx) => ({
+            ...source,
             number: idx + 1,
             title: p.title,
             chapters: p.chapters,
-            ungrouped: true,
           }));
         }
       }

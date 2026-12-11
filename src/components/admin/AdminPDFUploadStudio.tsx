@@ -119,16 +119,22 @@ function mergeResults(entries: FileEntry[]): DocumentParseResult | null {
     return doneEntries[0].result!;
   }
 
-  // Thu thập toàn bộ volumes từ các file đã hoàn thành
-  const rawVolumes: ParsedVolume[] = [];
-  for (const entry of doneEntries) {
-    if (entry.result?.volumes) {
-      for (const vol of entry.result.volumes) {
-        const sortedChaps = [...vol.chapters].sort((a, b) => a.number - b.number);
-        rawVolumes.push({ ...vol, chapters: sortedChaps });
-      }
-    }
-  }
+  // Multiple files with chapter ranges can supply volume boundaries for the batch.
+  // Keep separately uploaded chapters and automatic text chunks loose.
+  const fileVolumes = doneEntries.map((entry) => entry.result!.volumes);
+  const rangeVolumes = fileVolumes.map((volumes) => {
+    if (volumes.some((volume) => !volume.ungrouped)) return [];
+    return volumes.filter((volume) => {
+      const { min, max } = getVolumeRange(volume);
+      return volume.hasChapterHeadings && min < max;
+    });
+  });
+  const useFileRanges = rangeVolumes.filter((volumes) => volumes.length > 0).length >= 2;
+  const rawVolumes = fileVolumes.flatMap((volumes, index) => volumes.map((volume) => ({
+    ...volume,
+    ungrouped: volume.ungrouped && !(useFileRanges && rangeVolumes[index].includes(volume)),
+    chapters: [...volume.chapters].sort((a, b) => a.number - b.number),
+  })));
 
   // TỰ ĐỘNG SẮP XẾP TẤT CẢ MỤC LỤC THEO SỐ CHƯƠNG TĂNG DẦN (3344 -> 3372 -> ... -> 3873)
   rawVolumes.sort((a, b) => getVolumeStartChapter(a) - getVolumeStartChapter(b));
