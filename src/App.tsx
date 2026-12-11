@@ -247,6 +247,7 @@ export const AppContent: React.FC = () => {
 
         {userView === "story-detail" && activeStory && (
           <StoryDetailView
+            key={activeStory.id}
             story={activeStory}
             onBack={() => setUserView("home")}
             onReadChapter={(chapterId) => handleReadDirect(activeStory.id, chapterId)}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Volume, UNGROUPED_CHAPTERS_ID } from '../../types/story';
-import { Search, Plus, Minus, BookOpen, ArrowUpDown, X } from 'lucide-react';
+import { Search, Plus, Minus, ArrowUpDown, X } from 'lucide-react';
 
 interface VolumeListProps {
   volumes: Volume[];
@@ -62,47 +62,41 @@ export const VolumeList: React.FC<VolumeListProps> = ({
   );
 
   return (
-    <div className="bg-white dark:bg-slate-800/90 rounded-3xl p-6 sm:p-8 border border-gray-200/80 dark:border-slate-800 shadow-sm transition-colors space-y-5">
-      {/* Header with Title, Search & Order */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100 dark:border-slate-800">
-        <div className="flex items-center gap-2">
-          <BookOpen className="w-5 h-5 opacity-80" />
-          <h2 className="font-bold text-base sm:text-lg text-gray-900 dark:text-slate-100">
-            {volumes.some((volume) => volume.id !== UNGROUPED_CHAPTERS_ID) ? "Mục lục" : "Danh sách chương"}
-          </h2>
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 border-b border-gray-100 pb-3 dark:border-slate-700/60 sm:justify-end">
+        {/* Chapter Search Box */}
+        <div className="relative min-w-0 flex-1 sm:max-w-xs">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="text"
+            value={searchChapterQuery}
+            onChange={(e) => setSearchChapterQuery(e.target.value)}
+            placeholder="Tìm tên hoặc số chương..."
+            aria-label="Tìm tên hoặc số chương"
+            className="w-full pl-8 pr-7 py-2 text-xs sm:text-sm rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900/60 text-gray-900 dark:text-slate-100 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+          />
+          {searchChapterQuery && (
+            <button
+              type="button"
+              aria-label="Xoá từ khóa tìm chương"
+              onClick={() => setSearchChapterQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Chapter Search Box */}
-          <div className="relative flex-1 sm:w-60">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              value={searchChapterQuery}
-              onChange={(e) => setSearchChapterQuery(e.target.value)}
-              placeholder="Tìm tên hoặc số chương..."
-              className="w-full pl-8 pr-7 py-2 text-xs sm:text-sm rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900/60 text-gray-900 dark:text-slate-100 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-            />
-            {searchChapterQuery && (
-              <button
-                onClick={() => setSearchChapterQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Sort order button (A -> Z / Z -> A) */}
-          <button
-            onClick={() => setSortAsc(!sortAsc)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors flex-shrink-0"
-            title={`Sắp xếp: ${sortAsc ? 'A → Z (Tăng dần)' : 'Z → A (Giảm dần)'}`}
-          >
-            <ArrowUpDown className="w-3.5 h-3.5 opacity-70" />
-            <span>{sortAsc ? 'A → Z' : 'Z → A'}</span>
-          </button>
-        </div>
+        {/* Sort order button (A -> Z / Z -> A) */}
+        <button
+          type="button"
+          onClick={() => setSortAsc(!sortAsc)}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors flex-shrink-0"
+          title={`Sắp xếp: ${sortAsc ? 'A → Z (Tăng dần)' : 'Z → A (Giảm dần)'}`}
+        >
+          <ArrowUpDown className="w-3.5 h-3.5 opacity-70" />
+          <span>{sortAsc ? 'A → Z' : 'Z → A'}</span>
+        </button>
       </div>
 
       {/* Grouped by Volumes - Flat Minimalist List without Card Backgrounds or Heavy Borders */}
@@ -125,43 +119,42 @@ export const VolumeList: React.FC<VolumeListProps> = ({
             return (
               <div key={volume.id} className="py-1">
                 {/* Compact Volume Header (Borderless & Flat) */}
-                {!isUngrouped && <div
+                {!isUngrouped && <button
+                  type="button"
+                  aria-expanded={isExpanded}
                   onClick={() => toggleVolume(volume.id)}
-                  className="flex items-center justify-between py-2.5 px-2 rounded-lg cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors select-none group"
+                  className="group flex w-full items-center justify-between rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
                 >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <span className="font-semibold text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 group-hover:text-black dark:group-hover:text-white transition-colors truncate">
                       {volume.title || `Mục lục ${volume.number}`}
                     </span>
                     <span className="text-[11px] text-zinc-400 font-normal flex-shrink-0">
                       ({volume.filteredChapters.length})
                     </span>
-                  </div>
+                  </span>
 
-                  <div className="flex items-center text-zinc-400 group-hover:text-zinc-700 dark:group-hover:text-zinc-200 transition-colors flex-shrink-0 ml-2">
+                  <span aria-hidden="true" className="flex items-center text-zinc-400 group-hover:text-zinc-700 dark:group-hover:text-zinc-200 transition-colors flex-shrink-0 ml-2">
                     {isExpanded ? (
                       <Minus className="w-3.5 h-3.5" />
                     ) : (
                       <Plus className="w-3.5 h-3.5" />
                     )}
-                  </div>
-                </div>}
+                  </span>
+                </button>}
 
                 {/* Chapters List */}
                 {isExpanded && (
                   <div className={isUngrouped ? "py-1 space-y-0.5" : "pl-3 sm:pl-4 py-1 space-y-0.5 border-l-2 border-zinc-200/70 dark:border-zinc-800 ml-3 my-1"}>
                     {volume.filteredChapters.map((chapter) => (
-                      <div
+                      <button
+                        type="button"
                         key={chapter.id}
                         onClick={() => onSelectChapter(chapter.id)}
-                        className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-zinc-100/80 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer group text-sm sm:text-base text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 font-medium"
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100 sm:text-base"
                       >
-                        <div className="min-w-0 flex-1 truncate">
-                          <span className="truncate">
-                            {chapter.title}
-                          </span>
-                        </div>
-                      </div>
+                        <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
+                      </button>
                     ))}
                   </div>
                 )}
