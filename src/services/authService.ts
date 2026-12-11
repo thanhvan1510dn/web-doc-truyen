@@ -1,3 +1,4 @@
+import { forgetReadingKeys } from "./readingProtection";
 import { AdminUser, AuthState, LoginCredentials } from "../types/auth";
 import { ApiResponse } from "../types/api";
 
@@ -129,6 +130,7 @@ class AuthService {
   }
 
   public logout(): void {
+    forgetReadingKeys();
     this.state = {
       isAuthenticated: false,
       user: null,

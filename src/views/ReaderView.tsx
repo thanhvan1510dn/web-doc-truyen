@@ -5,8 +5,7 @@ import { ReaderContent } from '../components/reader/ReaderContent';
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { ReaderTOCModal } from '../components/reader/ReaderTOCModal';
 import { MobileReaderBar } from '../components/reader/MobileReaderBar';
-import { analyticsApi } from '../api';
-import { storyStorage } from '../services/storyStorage';
+import { analyticsApi, storyApi } from '../api';
 
 interface ReaderViewProps {
   story: Story;
@@ -43,8 +42,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < flatChapters.length - 1;
 
-  const [activeContent, setActiveContent] = useState<string>(currentChapter?.content || '');
-  const [isLoadingContent, setIsLoadingContent] = useState<boolean>(!currentChapter?.content || currentChapter.content.trim().length === 0);
+  const [loaded, setLoaded] = useState<{ id: string; content: string } | null>(null);
+  const [isLoadingContent, setIsLoadingContent] = useState(true);
 
   const scrollToTop = () => {
     try {
@@ -60,46 +59,26 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
-  const loadChapterText = (force = false) => {
+  const loadChapterText = () => {
     if (!currentChapter) return;
 
-    // Nếu đã có sẵn nội dung trong bộ nhớ và không ép tải lại
-    if (!force && currentChapter.content && currentChapter.content.trim().length > 0) {
-      setActiveContent(currentChapter.content);
-      setIsLoadingContent(false);
-      scrollToTop();
-      return;
-    }
-
-    setActiveContent("");
+    setLoaded(null);
     setIsLoadingContent(true);
-    let isCancelled = false;
+    let cancelled = false;
+    const id = currentChapter.id;
 
-    storyStorage.getChapter(story.id, currentChapter.id).then((ch) => {
-      if (isCancelled) return;
-      if (ch && ch.content && ch.content.trim().length > 0) {
-        currentChapter.content = ch.content;
-        setActiveContent(ch.content);
-      }
+    storyApi.getChapter(story.id, id).then((result) => {
+      if (cancelled) return;
+      if (result.success && result.data) setLoaded({ id, content: result.data.content });
       setIsLoadingContent(false);
-    }).catch((err) => {
-      console.error("Lỗi tải nội dung chương:", err);
-      if (!isCancelled) {
-        setIsLoadingContent(false);
-      }
+    }).catch(() => {
+      if (!cancelled) setIsLoadingContent(false);
     });
 
-    return () => {
-      isCancelled = true;
-    };
+    return () => { cancelled = true; };
   };
 
-  useEffect(() => {
-    const cleanup = loadChapterText();
-    return () => {
-      if (cleanup) cleanup();
-    };
-  }, [currentChapter?.id, story?.id]);
+  useEffect(loadChapterText, [currentChapter?.id, currentChapter?.readingLock?.id, story.id, story.readingLock?.id]);
 
   // Track analytics event when chapter is loaded
   useEffect(() => {
@@ -210,7 +189,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const effectiveChapter = {
     ...currentChapter,
-    content: activeContent || currentChapter.content || '',
+    content: loaded?.id === currentChapter.id ? loaded.content : '',
   };
 
   return (
@@ -231,7 +210,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           chapter={effectiveChapter}
           settings={settings}
           isLoading={isLoadingContent}
-          onRetry={() => loadChapterText(true)}
+          onRetry={() => { loadChapterText(); }}
         />
       </main>
 

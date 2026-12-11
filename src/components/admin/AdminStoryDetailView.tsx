@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { 
   Edit, Trash2, X, Plus, Minus,
   BookOpen, ExternalLink, AlertTriangle, RefreshCw,
-  GripVertical, ChevronUp, ChevronDown, Check, FolderPlus
+  GripVertical, ChevronUp, ChevronDown, Check, FolderPlus, LockKeyhole
 } from "lucide-react";
 import { Chapter, Story, Volume, UNGROUPED_CHAPTERS_ID } from "../../types/story";
 import { storyApi } from "../../api";
@@ -10,6 +10,8 @@ import { useToast } from "../common/Toast";
 import { AdminPDFUploadStudio } from "./AdminPDFUploadStudio";
 import { AdminChapterUploadView } from "./AdminChapterUploadView";
 import { AdminStoryModal } from "./AdminStoryModal";
+import { AdminReadingLockModal } from "./AdminReadingLockModal";
+import { hasReadingKey } from "../../services/readingProtection";
 
 interface AdminStoryDetailViewProps {
   storyId: string;
@@ -48,6 +50,10 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
 
   // Edit Story Modal state
   const [isEditStoryModalOpen, setIsEditStoryModalOpen] = useState(false);
+  const [lockTarget, setLockTarget] = useState<{ chapterId?: string } | null>(null);
+  const lockChapter = lockTarget?.chapterId
+    ? story?.volumes.flatMap((volume) => volume.chapters).find((chapter) => chapter.id === lockTarget.chapterId)
+    : undefined;
 
   // Edit Chapter Modal state
   const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
@@ -128,18 +134,27 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
   };
 
   const handleOpenEditChapter = async (chapter: Chapter) => {
+    if (story?.readingChange) {
+      setLockTarget({});
+      return;
+    }
+    if (!hasReadingKey(story?.readingLock) || !hasReadingKey(chapter.readingLock)) {
+      setLockTarget({ chapterId: chapter.id });
+      return;
+    }
     setEditingChapter(chapter);
     setEditTitle(chapter.title);
     setEditNumber(chapter.number);
-    setEditContent(chapter.content || "");
+    setEditContent(story?.readingLock || chapter.readingLock ? "" : chapter.content || "");
     setEditActive(chapter.isActive !== false);
 
     // Luôn tải bản mới nhất từ Cloud để tránh hiển thị nội dung cũ
-    setIsLoadingChapterContent(!chapter.content);
+    setIsLoadingChapterContent(true);
     storyApi.getChapter(storyId, chapter.id, true).then((res) => {
       if (res.success && res.data?.content) {
         setEditContent(res.data.content);
-        chapter.content = res.data.content;
+      } else if (!res.success) {
+        toast.error(res.error || "Không thể tải nội dung chương.");
       }
     }).catch((err) => {
       console.error("Error fetching full chapter content:", err);
@@ -549,6 +564,15 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               )}
             </div>
 
+            <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setLockTarget({})}
+              className="px-3 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-semibold text-zinc-700 flex items-center gap-1 shadow-sm"
+            >
+              <LockKeyhole className={`w-3.5 h-3.5 ${story.readingLock ? "text-amber-700" : "text-zinc-500"}`} />
+              <span>{story.readingChange ? "Tiếp tục cập nhật mật khẩu" : "Mật khẩu truyện"}</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsEditStoryModalOpen(true)}
@@ -557,6 +581,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
               <Edit className="w-3.5 h-3.5 text-zinc-500" />
               <span>Sửa thông tin</span>
             </button>
+            </div>
           </div>
 
           {story.hanVietTitle && (
@@ -1136,6 +1161,15 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
                                   {/* Edit Chapter */}
                                   <button
                                     type="button"
+                                    onClick={() => setLockTarget({ chapterId: chapter.id })}
+                                    className={`p-1 rounded hover:bg-zinc-100 ${chapter.readingLock ? "text-amber-700" : "text-zinc-400 hover:text-zinc-900"}`}
+                                    aria-label={`Mật khẩu chương ${chapter.number}`}
+                                    title="Mật khẩu chương"
+                                  >
+                                    <LockKeyhole className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => handleOpenEditChapter(chapter)}
                                     className="p-1 rounded text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100"
                                     title="Sửa nội dung"
@@ -1181,6 +1215,16 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
       )}
 
       {/* Edit Chapter Modal */}
+      {lockTarget && (!lockTarget.chapterId || lockChapter) && (
+        <AdminReadingLockModal
+          key={lockTarget.chapterId || story.id}
+          story={story}
+          chapter={lockChapter}
+          onClose={() => setLockTarget(null)}
+          onSaved={() => void loadStory(false)}
+        />
+      )}
+
       {editingChapter && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-zinc-200 p-6 w-full max-w-xl space-y-4 shadow-xl">

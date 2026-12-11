@@ -2,6 +2,7 @@ import React, { useId, useRef, useState } from 'react';
 import { Story } from '../types/story';
 import { StoryHeader } from '../components/story-detail/StoryHeader';
 import { StorySynopsis } from '../components/story-detail/StorySynopsis';
+import { ReadingGate } from '../components/reader/ReadingGate';
 import { VolumeList } from '../components/story-detail/VolumeList';
 
 const STORY_DETAIL_TABS = [
@@ -97,7 +98,9 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
           hidden={activeTab !== 'chapters'}
           className="p-4 sm:p-6"
         >
-          <VolumeList volumes={story.volumes} onSelectChapter={onReadChapter} />
+          <ReadingGate storyLock={story.readingLock} changing={!!story.readingChange}>
+            <VolumeList volumes={story.volumes} onSelectChapter={onReadChapter} />
+          </ReadingGate>
         </section>
       </div>
     </div>

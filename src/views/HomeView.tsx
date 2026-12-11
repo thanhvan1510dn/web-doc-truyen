@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { BookOpen, Search, X } from 'lucide-react';
 import { Story } from '../types/story';
-import { Search, BookOpen, ChevronRight, X } from 'lucide-react';
+import { StoryCardGrid } from '../components/catalog/StoryCardGrid';
 
 interface HomeViewProps {
   stories: Story[];
@@ -8,134 +9,90 @@ interface HomeViewProps {
   onReadDirect: (storyId: string, chapterId: string) => void;
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({
-  stories,
-  onSelectStory,
-  onReadDirect,
-}) => {
-  const [searchQuery, setSearchQuery] = useState('');
+const PAGE_SIZE = 24;
 
-  const filteredStories = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return stories;
-    return stories.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.author.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q)
-    );
-  }, [stories, searchQuery]);
+function searchable(text: string) {
+  return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').trim();
+}
+
+export function HomeView({ stories, onSelectStory, onReadDirect }: HomeViewProps) {
+  const [query, setQuery] = useState('');
+  const [genre, setGenre] = useState('');
+  const [sortBy, setSortBy] = useState<'latest' | 'title'>('latest');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const genres = useMemo(() => [...new Set(stories.flatMap((story) => story.genres))]
+    .filter((name) => name && name !== 'Tất cả').sort((a, b) => a.localeCompare(b, 'vi')), [stories]);
+
+  const results = useMemo(() => {
+    const term = searchable(query);
+    const matches = stories.filter((story) => (!genre || story.genres.includes(genre)) &&
+      (!term || [story.title, story.author, story.hanVietTitle || '', story.description].some((value) => searchable(value).includes(term))));
+    return matches.sort(sortBy === 'title'
+      ? (a, b) => a.title.localeCompare(b.title, 'vi')
+      : (a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [stories, query, genre, sortBy]);
 
   return (
-    <div className="max-w-5xl lg:max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
-        {/* Minimalist Search Box */}
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+    <main className="mx-auto max-w-7xl space-y-5 px-4 pb-12 pt-6 sm:px-6 sm:pt-9 lg:px-8">
+      <div className="flex flex-wrap items-end justify-between gap-2 border-b border-stone-200 pb-4 dark:border-slate-700/70">
+        <h1 className="font-serif text-3xl font-bold tracking-tight text-zinc-900 dark:text-slate-100 sm:text-4xl">Thư viện truyện</h1>
+        <span className="text-sm text-stone-600 dark:text-slate-400" aria-live="polite">{results.length} truyện</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-3">
+        <div className="relative col-span-2 min-w-0 sm:col-span-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" aria-hidden="true" />
           <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm kiếm truyện hoặc tác giả..."
-            className="w-full pl-10 pr-10 py-2.5 text-sm rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 shadow-sm focus:outline-none focus:ring-1 focus:ring-zinc-400 transition-all"
+            type="search"
+            aria-label="Tìm truyện hoặc tác giả"
+            value={query}
+            onChange={(event) => { setQuery(event.target.value); setVisibleCount(PAGE_SIZE); }}
+            placeholder="Tìm truyện hoặc tác giả..."
+            className="h-11 w-full appearance-none rounded-xl border border-stone-200 bg-white pl-10 pr-10 text-sm text-zinc-900 placeholder:text-stone-500 focus:border-stone-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden"
           />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-slate-200 p-1"
-            >
-              <X className="w-3.5 h-3.5" />
+          {query && (
+            <button type="button" onClick={() => { setQuery(''); setVisibleCount(PAGE_SIZE); }} aria-label="Xóa tìm kiếm"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-700">
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
+        <select aria-label="Lọc theo thể loại" value={genre}
+          onChange={(event) => { setGenre(event.target.value); setVisibleCount(PAGE_SIZE); }}
+          className="h-11 min-w-0 rounded-xl border border-stone-200 bg-white px-3 text-sm text-zinc-800 focus:border-stone-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+          <option value="">Mọi thể loại</option>
+          {genres.map((name) => <option value={name} key={name}>{name}</option>)}
+        </select>
+        <select aria-label="Sắp xếp truyện" value={sortBy}
+          onChange={(event) => { setSortBy(event.target.value === 'title' ? 'title' : 'latest'); setVisibleCount(PAGE_SIZE); }}
+          className="h-11 min-w-0 rounded-xl border border-stone-200 bg-white px-3 text-sm text-zinc-800 focus:border-stone-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+          <option value="latest">Mới cập nhật</option>
+          <option value="title">Tên A–Z</option>
+        </select>
+      </div>
 
-        {/* Story Count */}
-        <div className="flex items-center justify-between text-xs text-gray-500 dark:text-slate-400 px-1">
-          <span>Danh sách truyện ({filteredStories.length})</span>
-          {searchQuery && <span>Kết quả cho "{searchQuery}"</span>}
+      {results.length > 0 ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
+            {results.slice(0, visibleCount).map((story) => (
+              <StoryCardGrid key={story.id} story={story} onSelectStory={onSelectStory} onReadDirect={onReadDirect} />
+            ))}
+          </div>
+          {visibleCount < results.length && (
+            <div className="flex justify-center pt-2">
+              <button type="button" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                className="rounded-xl border border-stone-300 bg-white px-5 py-2.5 text-sm font-medium text-zinc-900 hover:bg-stone-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700">
+                Xem thêm truyện
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="rounded-2xl border border-stone-200 bg-white py-12 text-center text-stone-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+          <BookOpen className="mx-auto mb-3 h-7 w-7 opacity-60" aria-hidden="true" />
+          <p className="text-sm">{stories.length ? 'Không tìm thấy truyện phù hợp.' : 'Thư viện chưa có truyện.'}</p>
         </div>
-
-        {/* Simple Vertical List of Stories */}
-        {stories.length === 0 ? (
-          <div className="py-20 text-center text-gray-400 dark:text-slate-500 bg-white dark:bg-slate-800/40 rounded-2xl border border-gray-100 dark:border-slate-800 p-8 space-y-2">
-            <BookOpen className="w-12 h-12 mx-auto text-gray-300 dark:text-slate-600 opacity-50 mb-2" />
-            <h3 className="font-bold text-base text-gray-700 dark:text-slate-300">
-              Hệ thống trống (Fresh System)
-            </h3>
-            <p className="text-xs text-gray-400 dark:text-slate-500 max-w-md mx-auto leading-relaxed">
-              Toàn bộ dữ liệu demo đã được xóa sạch. Hệ thống sẵn sàng để bạn thêm truyện mới.
-            </p>
-          </div>
-        ) : filteredStories.length === 0 ? (
-          <div className="py-16 text-center text-gray-400 dark:text-slate-500 bg-white dark:bg-slate-800/40 rounded-2xl border border-gray-100 dark:border-slate-800 p-6">
-            <BookOpen className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p className="text-sm">Không tìm thấy truyện nào khớp với "{searchQuery}"</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-gray-100 dark:divide-slate-800 bg-white dark:bg-slate-800/90 rounded-2xl border border-gray-200/80 dark:border-slate-800 shadow-sm overflow-hidden transition-colors">
-            {filteredStories.map((story) => {
-              const firstChapter = story.volumes.flatMap((v) => v.chapters).find((c) => c.isActive !== false);
-
-              return (
-                <div
-                  key={story.id}
-                  onClick={() => onSelectStory(story.id)}
-                  className="p-4 sm:p-5 hover:bg-zinc-100/70 dark:hover:bg-slate-700/40 transition-colors cursor-pointer flex gap-4 items-start group"
-                >
-                  {/* Cover Thumbnail */}
-                  <img
-                    src={story.coverImage}
-                    alt={story.title}
-                    className="w-16 sm:w-20 aspect-[3/4] object-cover rounded-lg shadow-sm flex-shrink-0 bg-gray-100 dark:bg-slate-700"
-                    loading="lazy"
-                  />
-
-                  {/* Content */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-bold text-base sm:text-lg text-gray-900 dark:text-slate-100 group-hover:opacity-75 transition-opacity">
-                        {story.title}
-                      </h3>
-                    </div>
-
-                    <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
-                      Tác giả: <span className="text-gray-700 dark:text-slate-300 font-medium">{story.author}</span>
-                    </p>
-
-                    <p className="text-xs sm:text-sm text-gray-600 dark:text-slate-300 line-clamp-2 leading-relaxed mt-2">
-                      {story.description}
-                    </p>
-
-                    {/* Actions */}
-                    <div className="flex items-center gap-3 mt-3">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectStory(story.id);
-                        }}
-                        className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:underline flex items-center gap-1"
-                      >
-                        <span>Mục lục</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-
-                      {firstChapter && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onReadDirect(story.id, firstChapter.id);
-                          }}
-                          className="text-xs px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-semibold hover:bg-black dark:hover:bg-white transition-colors shadow-xs"
-                        >
-                          Đọc từ đầu
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-    </div>
+      )}
+    </main>
   );
-};
+}

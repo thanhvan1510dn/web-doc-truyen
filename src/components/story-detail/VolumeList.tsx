@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Volume, UNGROUPED_CHAPTERS_ID } from '../../types/story';
-import { Search, Plus, Minus, ArrowUpDown, X } from 'lucide-react';
+import { Search, Plus, Minus, ArrowUpDown, X, LockKeyhole } from 'lucide-react';
 
 interface VolumeListProps {
   volumes: Volume[];
@@ -154,6 +154,7 @@ export const VolumeList: React.FC<VolumeListProps> = ({
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100 sm:text-base"
                       >
                         <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
+                        {chapter.readingLock && <LockKeyhole className="ml-2 h-3.5 w-3.5 shrink-0 text-stone-500" aria-label="Có mật khẩu" />}
                       </button>
                     ))}
                   </div>

@@ -3,6 +3,8 @@ import { CreateStoryDto, UpdateStoryDto, CreateChapterDto, UpdateChapterDto, Sto
 import type { ParsedChapter, ParsedVolume } from "./documentParserService";
 import { MOCK_STORIES } from "../data/mockStories";
 import { db } from "./firebase";
+import { chapterContext, contentLockId, encryptChapterContent, sanitizeReadingLock } from "./readingProtection";
+import { readingGuardRef } from "./readingLockStore";
 import { 
   collection, 
   doc, 
@@ -12,9 +14,10 @@ import {
   onSnapshot, 
   increment,
   getDoc,
+  getDocFromServer,
   runTransaction,
-  writeBatch,
-  Unsubscribe
+  Unsubscribe,
+  type Transaction
 } from "firebase/firestore";
 
 const STORAGE_KEY = "web_doc_truyen_stories_clean_v5";
@@ -140,6 +143,7 @@ function createImportedChapter(
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
     isActive: previous?.isActive ?? true,
+    readingLock: previous?.readingLock,
   };
 }
 
@@ -169,7 +173,7 @@ export function deduplicateVolumes(volumes: Volume[], keepEmpty = false): Volume
         // Luôn cập nhật nội dung mới nhất nếu bản ghi mới có nội dung (tránh giữ lại file cũ)
         const prevChap = cleanedVolumes[previous.volIdx]?.chapters[previous.chapIdx];
         if (prevChap) {
-          if (ch.content && ch.content.trim().length > 0) {
+          if (ch.content?.trim() && (prevChap.id === ch.id || !contentLockId(ch.content))) {
             prevChap.content = ch.content;
             prevChap.wordCount = ch.wordCount || ch.content.trim().split(/\s+/).length;
             prevChap.updatedAt = new Date().toISOString();
@@ -222,6 +226,7 @@ function sanitizeStory(story: any): Story | null {
               volumeId: v.id || "vol_" + (vIdx + 1),
               volumeTitle: v.id === UNGROUPED_CHAPTERS_ID ? "" : v.title || "Mục lục " + (vIdx + 1),
               sourceExtraVolume: c.sourceExtraVolume,
+              readingLock: sanitizeReadingLock(c.readingLock),
               content: typeof c.content === "string" ? c.content : "",
               isActive: c.isActive !== false,
             }))
@@ -242,6 +247,8 @@ function sanitizeStory(story: any): Story | null {
     genres: Array.isArray(story.genres) ? story.genres : ["Huyền Huyễn"],
     editorBeta: story.editorBeta,
     coverCredit: story.coverCredit,
+    readingLock: sanitizeReadingLock(story.readingLock),
+    readingChange: story.readingChange ? { next: sanitizeReadingLock(story.readingChange.next) ?? null } : undefined,
     coverImage: story.coverImage || DEFAULT_COVER_IMAGE,
     convertSource: story.convertSource,
     convertLink: story.convertLink,
@@ -323,7 +330,7 @@ class StoryStorageService {
                     const lVol = existing.volumes.find((v) => v.id === rVol.id);
                     if (lVol && Array.isArray(lVol.chapters)) {
                       rVol.chapters.forEach((rCh) => {
-                        if (!rCh.content && !isServerNewer) {
+                        if (!rCh.content && !isServerNewer && !sanitized.readingLock && !sanitized.readingChange && !rCh.readingLock) {
                           const lCh = lVol.chapters.find((c) => c.id === rCh.id);
                           if (lCh && lCh.content) {
                             rCh.content = lCh.content;
@@ -446,80 +453,81 @@ class StoryStorageService {
 
   public async saveStoryToFirestore(
     story: Story,
-    onProgress?: (percent: number, msg: string) => void
+    onProgress?: (percent: number, msg: string) => void,
+    editedChapterId?: string
   ): Promise<void> {
-    try {
-      const sanitized = sanitizeStory(story);
-      if (!sanitized) throw new Error("Tiêu đề truyện không được để trống");
+    const sanitized = sanitizeStory(story);
+    if (!sanitized) throw new Error("Tiêu đề truyện không được để trống");
 
-      onProgress?.(45, "Đang mã hóa dữ liệu truyện...");
-
-      const firestoreData = toFirestoreData(sanitized);
-      const jsonStr = JSON.stringify(firestoreData);
-
-      // If document payload is larger than 600KB, split chapter contents into subcollections to prevent hitting Firestore 1MB limit
-      if (new TextEncoder().encode(jsonStr).byteLength > 600000) {
-        onProgress?.(50, "Dung lượng dữ liệu lớn, đang chia nhỏ để lưu trữ an toàn...");
-        const lightweightStory = JSON.parse(jsonStr);
-        const chaptersWithContent: any[] = [];
-
-        lightweightStory.volumes?.forEach((vol: any) => {
-          vol.chapters?.forEach((ch: any) => {
-            if (ch.content) {
-              chaptersWithContent.push({
-                id: ch.id,
-                number: ch.number,
-                title: ch.title,
-                wordCount: ch.wordCount,
-                content: ch.content,
-                volumeId: vol.id,
-                volumeTitle: vol.title,
-                storyId: story.id,
-                updatedAt: ch.updatedAt || new Date().toISOString(),
-                createdAt: ch.createdAt || new Date().toISOString(),
-                isActive: ch.isActive !== false,
-              });
-              ch.content = ""; // clear bulky content from main story doc
-            }
-          });
-        });
-
-        // Save chapter text before publishing the index that points to it.
-        const chunkSize = 50;
-        const totalBatches = Math.ceil(chaptersWithContent.length / chunkSize);
-        for (let i = 0; i < chaptersWithContent.length; i += chunkSize) {
-          const currentBatchIdx = Math.floor(i / chunkSize) + 1;
-          const currentChapNum = Math.min(i + chunkSize, chaptersWithContent.length);
-          const percent = 50 + Math.round((currentChapNum / chaptersWithContent.length) * 45); // 50% -> 95%
-          onProgress?.(
-            percent,
-            `Đang đồng bộ chương ${currentChapNum}/${chaptersWithContent.length} (Đợt ${currentBatchIdx}/${totalBatches})...`
-          );
-          // Nhả 25ms để trình duyệt vẽ ngay tiến trình % và hiệu ứng loading
-          await new Promise((r) => setTimeout(r, 25));
-
-          const chunk = chaptersWithContent.slice(i, i + chunkSize);
-          const batch = writeBatch(db);
-          for (const ch of chunk) {
-            batch.set(doc(db, "stories", story.id, "chapters", ch.id), toFirestoreData(ch));
-          }
-          await batch.commit();
-        }
-        await setDoc(doc(db, "stories", story.id), toFirestoreData(lightweightStory));
-        onProgress?.(98, "Đang hoàn tất kiểm tra tính toàn vẹn dữ liệu...");
-        await new Promise((r) => setTimeout(r, 20));
-      } else {
-        // Under 600KB: Save directly in 1 doc
-        onProgress?.(60, "Đang lưu dữ liệu truyện lên máy chủ...");
-        await new Promise((r) => setTimeout(r, 20));
-        await setDoc(doc(db, "stories", story.id), firestoreData);
-        onProgress?.(95, "Đã lưu xong vào máy chủ...");
-        await new Promise((r) => setTimeout(r, 20));
+    const parent = doc(db, "stories", story.id);
+    const guard = readingGuardRef(story.id);
+    const revision = (await getDocFromServer(guard)).data()?.revision;
+    if (revision) {
+      const live = (await getDocFromServer(parent)).data() as Story | undefined;
+      const lockIds = new Map(live?.volumes?.flatMap((volume) =>
+        (volume.chapters || []).map((chapter) => [chapter.id, chapter.readingLock?.id] as const)));
+      if (live?.readingChange || live?.readingLock?.id !== sanitized.readingLock?.id ||
+        sanitized.volumes.some((volume) => volume.chapters.some((chapter) =>
+          lockIds.has(chapter.id) && lockIds.get(chapter.id) !== chapter.readingLock?.id))) {
+        throw new Error("Mật khẩu của truyện hoặc chương vừa thay đổi. Vui lòng tải lại trang.");
       }
-    } catch (err) {
-      console.error("Firestore saveStoryToFirestore error:", err);
-      throw err;
     }
+
+    const write = (operation: (transaction: Transaction) => void) => runTransaction(db, async (transaction) => {
+      const current = (await transaction.get(guard)).data();
+      if (current?.changing || current?.revision !== revision) {
+        throw new Error("Mật khẩu đang được cập nhật. Vui lòng tải lại trang.");
+      }
+      operation(transaction);
+    });
+
+    onProgress?.(45, "Đang chuẩn bị dữ liệu truyện...");
+    const chapters = sanitized.volumes.flatMap((volume) => volume.chapters);
+    const hasProtection = !!sanitized.readingLock || chapters.some((chapter) => chapter.readingLock);
+    if (hasProtection) {
+      await Promise.all(chapters.filter((chapter) => chapter.content).map(async (chapter) => {
+        chapter.content = await encryptChapterContent(
+          chapter.content, chapterContext(story.id, chapter.id), sanitized.readingLock, chapter.readingLock
+        );
+      }));
+    }
+
+    const firestoreData = toFirestoreData(sanitized);
+    const splitContent = hasProtection || new TextEncoder().encode(JSON.stringify(firestoreData)).byteLength > 600000;
+    const chapterDocument = (chapter: Chapter) => toFirestoreData({ ...chapter, storyId: story.id });
+
+    if (splitContent) {
+      const chaptersWithContent = chapters.filter((chapter) => chapter.content);
+      for (const chapter of (firestoreData.volumes as Volume[]).flatMap((volume) => volume.chapters)) {
+        chapter.content = "";
+      }
+
+      // Store the chapter documents before publishing the index that references them.
+      const chunkSize = 50;
+      for (let index = 0; index < chaptersWithContent.length; index += chunkSize) {
+        const chunk = chaptersWithContent.slice(index, index + chunkSize);
+        const completed = index + chunk.length;
+        onProgress?.(
+          50 + Math.round(completed / chaptersWithContent.length * 45),
+          `Đang đồng bộ chương ${completed}/${chaptersWithContent.length}...`
+        );
+        await write((transaction) => {
+          for (const chapter of chunk) {
+            transaction.set(doc(db, "stories", story.id, "chapters", chapter.id), chapterDocument(chapter));
+          }
+        });
+      }
+    }
+
+    onProgress?.(96, "Đang lưu mục lục...");
+    await write((transaction) => {
+      const editedChapter = !splitContent && chapters.find((chapter) => chapter.id === editedChapterId);
+      if (editedChapter) {
+        transaction.set(doc(db, "stories", story.id, "chapters", editedChapter.id), chapterDocument(editedChapter));
+      }
+      transaction.set(parent, firestoreData);
+    });
+    if (hasProtection) story.volumes = sanitized.volumes;
   }
 
   // --- CRUD METHODS (Realtime Cloud Firestore + Instant Optimistic Cache) ---
@@ -729,7 +737,7 @@ class StoryStorageService {
 
   public deleteVolumes(storyId: string, volumeIds: string[]): boolean {
     const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
-    if (!story) return false;
+    if (!story || story.readingChange) return false;
 
     const idSet = new Set(volumeIds.filter((id) => id !== UNGROUPED_CHAPTERS_ID));
     const deletedVols = story.volumes.filter((v) => idSet.has(v.id));
@@ -743,20 +751,10 @@ class StoryStorageService {
     story.updatedAt = new Date().toISOString();
     this.broadcastChange();
 
-    this.saveStoryToFirestore(story).catch((err) =>
-      console.error("Firestore deleteVolumes error:", err)
-    );
-
-    // Delete subcollection chapter documents for chapters in these volumes
-    for (const deletedVol of deletedVols) {
-      if (Array.isArray(deletedVol.chapters)) {
-        for (const ch of deletedVol.chapters) {
-          deleteDoc(doc(db, "stories", storyId, "chapters", ch.id)).catch((err) =>
-            console.warn("Firestore subcollection deleteChapter error:", err)
-          );
-        }
-      }
-    }
+    this.saveStoryToFirestore(story).then(() => Promise.all(
+      deletedVols.flatMap((volume) => volume.chapters).map((chapter) =>
+        deleteDoc(doc(db, "stories", storyId, "chapters", chapter.id)))
+    )).catch((err) => console.error("Firestore deleteVolumes error:", err));
 
     return true;
   }
@@ -777,6 +775,7 @@ class StoryStorageService {
       const snapshot = await transaction.get(ref);
       const current = snapshot.data();
       if (!current || current.isDeleted || !Array.isArray(current.volumes)) return null;
+      if (current.readingChange) throw new Error("Hãy hoàn tất cập nhật mật khẩu truyện trước.");
 
       const storedVolumes = (current.volumes as Volume[]).map((vol, index) => ({
         ...vol,
@@ -939,45 +938,21 @@ class StoryStorageService {
     return newChapter;
   }
 
-  public updateChapter(storyId: string, chapterId: string, dto: UpdateChapterDto): Chapter | null {
-    const story = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
-    if (!story) return null;
+  public async updateChapter(storyId: string, chapterId: string, dto: UpdateChapterDto): Promise<Chapter | null> {
+    const currentStory = this.cachedStories.find((s) => s.id === storyId && !s.isDeleted);
+    if (!currentStory) return null;
+    const story = structuredClone(currentStory);
+    const chapter = story.volumes.flatMap((volume) => volume.chapters).find((item) => item.id === chapterId);
+    if (!chapter) return null;
 
-    for (const vol of story.volumes) {
-      const chIndex = vol.chapters.findIndex((c) => c.id === chapterId);
-      if (chIndex !== -1) {
-        const current = vol.chapters[chIndex];
-        const updated: Chapter = {
-          ...current,
-          ...dto,
-          wordCount: dto.content ? dto.content.trim().split(/\s+/).length : current.wordCount,
-          updatedAt: new Date().toISOString(),
-        };
-        vol.chapters[chIndex] = updated;
-        story.updatedAt = new Date().toISOString();
-        this.broadcastChange();
-
-        // 1. Direct subcollection write for instant Cloud sync
-        setDoc(
-          doc(db, "stories", storyId, "chapters", chapterId),
-          toFirestoreData({
-            ...updated,
-            volumeId: vol.id,
-            volumeTitle: vol.title,
-            storyId: story.id,
-          }),
-          { merge: true }
-        ).catch((err) => console.warn("Firestore direct subcollection update error:", err));
-
-        // 2. Save full story structure to Firestore
-        this.saveStoryToFirestore(story).catch((err) =>
-          console.error("Firestore updateChapter error:", err)
-        );
-
-        return updated;
-      }
-    }
-    return null;
+    Object.assign(chapter, dto, {
+      wordCount: dto.content ? dto.content.trim().split(/\s+/).length : chapter.wordCount,
+      updatedAt: new Date().toISOString(),
+    });
+    story.updatedAt = chapter.updatedAt;
+    await this.saveStoryToFirestore(story, undefined, chapterId);
+    this.cacheSavedStory(story);
+    return story.volumes.flatMap((volume) => volume.chapters).find((item) => item.id === chapterId) ?? null;
   }
 
   public async deleteChapters(storyId: string, chapterIds: string[]): Promise<number> {
@@ -993,6 +968,7 @@ class StoryStorageService {
           const snapshot = await transaction.get(storyRef);
           const current = snapshot.data();
           if (!current || current.isDeleted || !Array.isArray(current.volumes)) return null;
+          if (current.readingChange) throw new Error("Hãy hoàn tất cập nhật mật khẩu truyện trước.");
 
           const removed = new Set<string>();
           const volumes = (current.volumes as Volume[]).map((volume) => ({
@@ -1215,6 +1191,9 @@ class StoryStorageService {
 
     story = structuredClone(story);
     if (replaceExisting) {
+      if (story.volumes.some((volume) => volume.chapters.some((chapter) => chapter.readingLock))) {
+        throw new Error("Truyện có chương đặt mật khẩu. Hãy chọn Gộp & Cập nhật để giữ mật khẩu từng chương.");
+      }
       story.volumes = deduplicateVolumes(convertParsedVolumes(grouped, now));
     } else if (grouped.length > 0) {
       // Gộp thông minh O(N): Pre-index để xử lý tức thì không gây nghẽn CPU

@@ -1,115 +1,70 @@
-import React from 'react';
-import { Star, Eye, Bookmark, BookOpen } from 'lucide-react';
-import { Story, UNGROUPED_CHAPTERS_ID } from '../../types/story';
-import { formatNumber, getTotalChapters } from '../../utils/format';
+import type { MouseEvent } from 'react';
+import { ArrowUpRight, BookOpen, Bookmark, LockKeyhole } from 'lucide-react';
+import { Story } from '../../types/story';
 
 interface StoryCardGridProps {
   story: Story;
   onSelectStory: (storyId: string) => void;
-  isBookmarked: boolean;
-  onToggleBookmark: (storyId: string, e: React.MouseEvent) => void;
+  onReadDirect?: (storyId: string, chapterId: string) => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: (storyId: string, event: MouseEvent<HTMLButtonElement>) => void;
 }
 
-export const StoryCardGrid: React.FC<StoryCardGridProps> = ({
-  story,
-  onSelectStory,
-  isBookmarked,
-  onToggleBookmark,
-}) => {
-  const totalChapters = getTotalChapters(story);
+const chapterNumber = new Intl.NumberFormat('vi-VN');
+
+export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked, onToggleBookmark }: StoryCardGridProps) {
+  const chapters = story.volumes.flatMap((volume) => volume.chapters).filter((chapter) => chapter.isActive !== false);
+  const first = chapters[0];
 
   return (
-    <div 
-      onClick={() => onSelectStory(story.id)}
-      className="group relative bg-white dark:bg-slate-800/90 rounded-2xl overflow-hidden border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 cursor-pointer flex flex-col"
-    >
-      {/* Cover Image Container */}
-      <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100 dark:bg-slate-700">
-        <img
-          src={story.coverImage}
-          alt={story.title}
-          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-          loading="lazy"
-        />
-        {/* Gradient Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-
-        {/* Top Badges */}
-        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
-          <div className="flex gap-1.5 flex-wrap">
-            {story.hot && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shadow-sm">
-                Nổi bật
-              </span>
-            )}
-            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold text-white shadow-sm ${
-              story.status === 'Hoàn thành' ? 'bg-emerald-600' : 'bg-zinc-700'
-            }`}>
-              {story.status}
+    <article className="group relative flex min-w-0 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-slate-700/70 dark:bg-slate-800">
+      <button
+        type="button"
+        aria-label={`Xem mục lục ${story.title}`}
+        onClick={() => onSelectStory(story.id)}
+        className="flex w-full flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
+      >
+        <div className="relative aspect-[3/4] w-full overflow-hidden bg-stone-100 dark:bg-slate-700">
+          <img
+            src={story.coverImage}
+            alt=""
+            className="h-full w-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.035]"
+            loading="lazy"
+          />
+          {story.readingLock && (
+            <span className="absolute left-2 top-2 rounded-full bg-zinc-950/80 p-2 text-white" aria-label="Truyện có mật khẩu">
+              <LockKeyhole className="h-3.5 w-3.5" />
             </span>
-          </div>
-
-          <button
-            onClick={(e) => onToggleBookmark(story.id, e)}
-            className={`pointer-events-auto p-2 rounded-full backdrop-blur-md transition-colors ${
-              isBookmarked
-                ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-md'
-                : 'bg-black/40 text-white/80 hover:bg-black/60 hover:text-white'
-            }`}
-            title={isBookmarked ? 'Bỏ lưu truyện' : 'Lưu vào tủ sách'}
-          >
-            <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`} />
-          </button>
+          )}
         </div>
-
-        {/* Bottom Overlay Info inside Cover */}
-        <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between text-xs text-white/90">
-          <div className="flex items-center gap-1 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-full">
-            <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
-            <span className="font-bold text-white">{story.rating.toFixed(1)}</span>
-          </div>
-          <div className="flex items-center gap-1 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-full">
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>{totalChapters} chương</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Card Content Details */}
-      <div className="p-4 flex-1 flex flex-col justify-between">
-        <div>
-          {/* Genre tags */}
-          <div className="flex flex-wrap gap-1.5 mb-1.5">
-            {story.genres.slice(0, 2).map((genre) => (
-              <span
-                key={genre}
-                className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
-              >
-                {genre}
-              </span>
-            ))}
-          </div>
-
-          {/* Title */}
-          <h3 className="font-bold text-base text-gray-900 dark:text-slate-100 group-hover:opacity-75 transition-opacity line-clamp-1 mb-1">
+        <div className="w-full space-y-1 px-3 pt-3 sm:px-4">
+          <h2 className="line-clamp-2 text-sm font-bold leading-snug text-zinc-900 dark:text-slate-100 sm:text-base" title={story.title}>
             {story.title}
-          </h3>
-
-          {/* Author */}
-          <p className="text-xs text-gray-500 dark:text-slate-400 line-clamp-1 mb-2">
-            Tác giả: <span className="font-medium text-gray-700 dark:text-slate-300">{story.author}</span>
-          </p>
+          </h2>
+          <p className="truncate text-xs text-stone-600 dark:text-slate-400" title={story.author}>{story.author}</p>
         </div>
-
-        {/* Card Footer: Views */}
-        <div className="pt-2 border-t border-gray-100 dark:border-slate-700/60 flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400">
-          <div className="flex items-center gap-1">
-            <Eye className="w-3.5 h-3.5" />
-            <span>{formatNumber(story.views)} lượt xem</span>
-          </div>
-          <span>{story.volumes.filter((volume) => volume.id !== UNGROUPED_CHAPTERS_ID).length} quyển</span>
-        </div>
+      </button>
+      {onToggleBookmark && (
+        <button type="button" onClick={(event) => onToggleBookmark(story.id, event)}
+          aria-label={isBookmarked ? "Bỏ lưu truyện" : "Lưu truyện"}
+          className="absolute right-2 top-2 rounded-full bg-zinc-950/80 p-2 text-white hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400">
+          <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
+        </button>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-stone-100 px-3 py-2.5 text-xs dark:border-slate-700/70 sm:px-4">
+        <span className="text-stone-500 dark:text-slate-400">{chapterNumber.format(chapters.length)} chương</span>
+        {first && onReadDirect && (
+          <button
+            type="button"
+            onClick={() => onReadDirect(story.id, first.id)}
+            className="inline-flex items-center gap-0.5 rounded font-semibold text-zinc-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-600 dark:text-slate-200"
+            aria-label={`Đọc từ đầu ${story.title}`}
+          >
+            <BookOpen className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
+            Đọc <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
       </div>
-    </div>
+    </article>
   );
-};
+}

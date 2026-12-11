@@ -1,3 +1,5 @@
+import type { ReadingChange, ReadingLock } from "../services/readingProtection";
+
 // Storage group for chapters that have no visible table-of-contents section.
 export const UNGROUPED_CHAPTERS_ID = "__ungrouped_chapters__";
 
@@ -11,6 +13,7 @@ export interface Chapter {
   volumeId: string;
   volumeTitle: string;
   sourceExtraVolume?: string;
+  readingLock?: ReadingLock;
   content: string;
   isActive?: boolean;
 }
@@ -52,6 +55,8 @@ export interface Story {
   genres: string[];
   editorBeta?: string;
   coverCredit?: string;
+  readingLock?: ReadingLock;
+  readingChange?: ReadingChange;
   coverImage: string;
   convertSource?: string;
   convertLink?: string;

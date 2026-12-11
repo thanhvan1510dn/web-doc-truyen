@@ -5,6 +5,7 @@ import { Navbar } from "./components/layout/Navbar";
 import { HomeView } from "./views/HomeView";
 import { StoryDetailView } from "./views/StoryDetailView";
 import { ReaderView } from "./views/ReaderView";
+import { ReadingGate } from "./components/reader/ReadingGate";
 import { ToastProvider } from "./components/common/Toast";
 import { AdminLayout, AdminTab } from "./components/admin/AdminLayout";
 import { AdminAnalyticsView } from "./components/admin/AdminAnalyticsView";
@@ -103,6 +104,8 @@ export const AppContent: React.FC = () => {
 
   // Active story for user view
   const activeStory = stories.find((s) => s.id === activeStoryId);
+  const activeChapterLock = activeStory?.volumes.flatMap((volume) => volume.chapters)
+    .find((chapter) => chapter.id === activeChapterId)?.readingLock;
 
   const handleSelectStory = (storyId: string) => {
     setActiveStoryId(storyId);
@@ -255,6 +258,8 @@ export const AppContent: React.FC = () => {
         )}
 
         {userView === "reader" && activeStory && (
+          <ReadingGate storyLock={activeStory.readingLock} chapterLock={activeChapterLock}
+            changing={!!activeStory.readingChange} onBack={() => setUserView("story-detail")}>
             <ReaderView
               key={activeStory.id}
               story={activeStory}
@@ -273,6 +278,7 @@ export const AppContent: React.FC = () => {
               settings={readerSettings}
               onUpdateSettings={handleUpdateReaderSettings}
             />
+          </ReadingGate>
         )}
         {userView !== "home" && !activeStory && (
           <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-3">

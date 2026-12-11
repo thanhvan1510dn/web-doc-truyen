@@ -1,5 +1,6 @@
 import { ApiResponse, CreateChapterDto, CreateStoryDto, StoryFilterParams, UpdateChapterDto, UpdateStoryDto } from "../types/api";
 import { Chapter, Story, Volume } from "../types/story";
+import { chapterContext, decryptChapterContent } from "../services/readingProtection";
 import { storyStorage } from "../services/storyStorage";
 
 /**
@@ -65,17 +66,17 @@ export const storyApi = {
         return { success: false, data: null, error: "Story not found" };
       }
 
-      for (const vol of story.volumes) {
-        const ch = vol.chapters.find((c) => c.id === chapterId);
-        if (ch) {
-          if (!includeInactive && ch.isActive === false) {
-            return { success: false, data: null, error: "Chapter is inactive" };
-          }
-          return { success: true, data: ch };
-        }
+      if (story.readingChange) throw new Error("Mật khẩu truyện đang được cập nhật.");
+      const index = story.volumes.flatMap((volume) => volume.chapters).find((chapter) => chapter.id === chapterId);
+      if (!index || (!includeInactive && index.isActive === false)) {
+        return { success: false, data: null, error: "Không tìm thấy chương." };
       }
-
-      return { success: false, data: null, error: "Chapter not found" };
+      const chapter = await storyStorage.getChapter(storyId, chapterId, includeInactive);
+      if (!chapter) return { success: false, data: null, error: "Không tìm thấy chương." };
+      const content = chapter.content ? await decryptChapterContent(
+        chapter.content, chapterContext(storyId, chapterId), story.readingLock, index.readingLock
+      ) : "";
+      return { success: true, data: { ...chapter, content } };
     } catch (error: any) {
       return { success: false, data: null, error: error.message || "Failed to fetch chapter" };
     }
@@ -237,7 +238,8 @@ export const storyApi = {
    */
   async updateChapter(storyId: string, chapterId: string, dto: UpdateChapterDto): Promise<ApiResponse<Chapter>> {
     try {
-      const updated = storyStorage.updateChapter(storyId, chapterId, dto);
+      const updated = await storyStorage.updateChapter(storyId, chapterId, dto);
+      if (!updated) return { success: false, data: null as any, error: "Không tìm thấy chương." };
       return {
         success: true,
         data: (updated as Chapter),
