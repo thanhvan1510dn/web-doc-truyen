@@ -4,6 +4,7 @@ import { useLocalStorage } from "./hooks/useLocalStorage";
 import { Navbar } from "./components/layout/Navbar";
 import { HomeView } from "./views/HomeView";
 import { StoryDetailView } from "./views/StoryDetailView";
+import { PrivateStoryDetailView } from "./views/PrivateStoryDetailView";
 import { ReaderView } from "./views/ReaderView";
 import { ReadingGate } from "./components/reader/ReadingGate";
 import { ToastProvider } from "./components/common/Toast";
@@ -104,6 +105,7 @@ export const AppContent: React.FC = () => {
 
   // Active story for user view
   const activeStory = stories.find((s) => s.id === activeStoryId);
+  const DetailView = activeStory?.privateReading ? PrivateStoryDetailView : StoryDetailView;
   const activeChapterLock = activeStory?.volumes.flatMap((volume) => volume.chapters)
     .find((chapter) => chapter.id === activeChapterId)?.readingLock;
 
@@ -242,14 +244,14 @@ export const AppContent: React.FC = () => {
       <div className="flex-1">
         {userView === "home" && (
           <HomeView
-            stories={stories}
+            stories={stories.filter((story) => !story.privateReading)}
             onSelectStory={handleSelectStory}
             onReadDirect={handleReadDirect}
           />
         )}
 
         {userView === "story-detail" && activeStory && (
-          <StoryDetailView
+          <DetailView
             key={activeStory.id}
             story={activeStory}
             onBack={() => setUserView("home")}
@@ -259,7 +261,8 @@ export const AppContent: React.FC = () => {
 
         {userView === "reader" && activeStory && (
           <ReadingGate storyLock={activeStory.readingLock} chapterLock={activeChapterLock}
-            changing={!!activeStory.readingChange} onBack={() => setUserView("story-detail")}>
+            changing={!!activeStory.readingChange || (!!activeStory.privateReading && !activeStory.readingLock)}
+            onBack={() => setUserView("story-detail")}>
             <ReaderView
               key={activeStory.id}
               story={activeStory}

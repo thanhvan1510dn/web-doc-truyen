@@ -57,6 +57,7 @@ export interface Story {
   coverCredit?: string;
   readingLock?: ReadingLock;
   readingChange?: ReadingChange;
+  privateReading?: boolean;
   coverImage: string;
   convertSource?: string;
   convertLink?: string;

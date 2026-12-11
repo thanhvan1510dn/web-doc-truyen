@@ -249,6 +249,7 @@ function sanitizeStory(story: any): Story | null {
     coverCredit: story.coverCredit,
     readingLock: sanitizeReadingLock(story.readingLock),
     readingChange: story.readingChange ? { next: sanitizeReadingLock(story.readingChange.next) ?? null } : undefined,
+    privateReading: story.privateReading === true || undefined,
     coverImage: story.coverImage || DEFAULT_COVER_IMAGE,
     convertSource: story.convertSource,
     convertLink: story.convertLink,
