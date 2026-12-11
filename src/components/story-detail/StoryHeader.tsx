@@ -71,6 +71,11 @@ export const StoryHeader: React.FC<StoryHeaderProps> = ({
                   <strong>Tình trạng bản edit:</strong> <span className="text-gray-800 dark:text-slate-200">{story.editStatus}</span>
                 </p>
               )}
+              {story.editor && (
+                <p className="col-span-full">
+                  <strong>Edit:</strong> <span className="text-gray-800 dark:text-slate-200">{story.editor}</span>
+                </p>
+              )}
               {story.editorBeta && (
                 <p className="col-span-full">
                   <strong>Editor + Beta:</strong> <span className="text-gray-800 dark:text-slate-200">{story.editorBeta}</span>

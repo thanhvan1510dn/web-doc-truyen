@@ -53,6 +53,7 @@ export interface Story {
   editStatus?: string;
   status: StoryStatus;
   genres: string[];
+  editor?: string;
   editorBeta?: string;
   coverCredit?: string;
   readingLock?: ReadingLock;

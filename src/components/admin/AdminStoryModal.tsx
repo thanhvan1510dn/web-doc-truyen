@@ -36,6 +36,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
   const [editStatus, setEditStatus] = useState("Đang chạy...");
   const [status, setStatus] = useState<StoryStatus>("Đang ra");
   const [genresInput, setGenresInput] = useState("");
+  const [editor, setEditor] = useState("");
   const [editorBeta, setEditorBeta] = useState("");
   const [coverCredit, setCoverCredit] = useState("");
   const [coverImage, setCoverImage] = useState("");
@@ -62,6 +63,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
       setEditStatus(storyToEdit.editStatus || "Đang chạy...");
       setStatus(storyToEdit.status || "Đang ra");
       setGenresInput((storyToEdit.genres || []).join(", "));
+      setEditor(storyToEdit.editor || "");
       setEditorBeta(storyToEdit.editorBeta || "");
       setCoverCredit(storyToEdit.coverCredit || "");
       setCoverImage(storyToEdit.coverImage || "");
@@ -80,6 +82,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
       setEditStatus("Đang chạy...");
       setStatus("Đang ra");
       setGenresInput("Nguyên sang, Ngôn tình, Hệ thống, Xuyên nhanh, Nữ cường");
+      setEditor("");
       setEditorBeta("");
       setCoverCredit("");
       setCoverImage("https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80");
@@ -145,6 +148,7 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
       editStatus: editStatus.trim(),
       status,
       genres: parsedGenres.length > 0 ? parsedGenres : ["Huyền Huyễn"],
+      editor: editor.trim(),
       editorBeta: editorBeta.trim(),
       coverCredit: coverCredit.trim(),
       coverImage: coverImage.trim() || "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=600&q=80",
@@ -320,6 +324,16 @@ export const AdminStoryModal: React.FC<AdminStoryModalProps> = ({
                   />
                 </div>
               </div>
+
+              <label className="block text-xs font-semibold text-zinc-700">
+                Edit
+                <input
+                  type="text"
+                  value={editor}
+                  onChange={(e) => setEditor(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+                />
+              </label>
 
               {/* Status Row */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

@@ -29,6 +29,7 @@ export interface CreateStoryDto {
   editStatus?: string;
   coverImage?: string;
   genres: string[];
+  editor?: string;
   editorBeta?: string;
   coverCredit?: string;
   convertSource?: string;

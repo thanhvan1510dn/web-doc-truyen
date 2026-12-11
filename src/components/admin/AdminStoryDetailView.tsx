@@ -594,6 +594,7 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
             <p>Tác giả: <span className="font-semibold text-zinc-900">{story.author}</span></p>
             {story.originalStatus && <p>Bản gốc: <span className="font-medium text-zinc-900">{story.originalStatus}</span></p>}
             {story.editStatus && <p>Bản edit: <span className="font-medium text-zinc-900">{story.editStatus}</span></p>}
+            {story.editor && <p className="col-span-full">Edit: <span className="font-medium text-zinc-900">{story.editor}</span></p>}
             {story.editorBeta && <p className="col-span-full">Editor + Beta: <span className="font-medium text-zinc-900">{story.editorBeta}</span></p>}
           </div>
 
@@ -633,8 +634,14 @@ export const AdminStoryDetailView: React.FC<AdminStoryDetailViewProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-100 space-y-1">
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase">Editor + Beta</span>
-              <p className="font-medium text-zinc-800">{story.editorBeta || "Chưa cập nhật"}</p>
+              {story.editor && <>
+                <span className="text-[11px] font-semibold text-zinc-400 uppercase">Edit</span>
+                <p className="font-medium text-zinc-800">{story.editor}</p>
+              </>}
+              {(story.editorBeta || !story.editor) && <>
+                <span className="text-[11px] font-semibold text-zinc-400 uppercase">Editor + Beta</span>
+                <p className="font-medium text-zinc-800">{story.editorBeta || "Chưa cập nhật"}</p>
+              </>}
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-100 space-y-1">
