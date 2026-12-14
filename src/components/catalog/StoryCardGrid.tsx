@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useId, type MouseEvent } from 'react';
 import { ArrowUpRight, BookOpen, Bookmark, LockKeyhole } from 'lucide-react';
 import { Story } from '../../types/story';
 
@@ -13,6 +13,7 @@ interface StoryCardGridProps {
 const chapterNumber = new Intl.NumberFormat('vi-VN');
 
 export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked, onToggleBookmark }: StoryCardGridProps) {
+  const lockDescriptionId = useId();
   const chapters = story.volumes.flatMap((volume) => volume.chapters).filter((chapter) => chapter.isActive !== false);
   const first = chapters[0];
 
@@ -21,10 +22,11 @@ export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked
       <button
         type="button"
         aria-label={`Xem mục lục ${story.title}`}
+        aria-describedby={story.readingLock ? lockDescriptionId : undefined}
         onClick={() => onSelectStory(story.id)}
         className="flex w-full flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
       >
-        <div className="relative aspect-[5/6] w-full overflow-hidden bg-stone-100 dark:bg-slate-700">
+        <div className="relative aspect-[9/10] w-full overflow-hidden bg-stone-100 dark:bg-slate-700">
           <img
             src={story.coverImage}
             alt=""
@@ -32,8 +34,9 @@ export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked
             loading="lazy"
           />
           {story.readingLock && (
-            <span className="absolute left-2 top-2 rounded-full bg-zinc-950/80 p-2 text-white" aria-label="Truyện có mật khẩu">
-              <LockKeyhole className="h-3.5 w-3.5" />
+            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 text-white">
+              <LockKeyhole aria-hidden="true" className="h-auto w-[28%] max-w-20 drop-shadow-md" strokeWidth={1.75} />
+              <span id={lockDescriptionId} className="sr-only">Truyện có mật khẩu</span>
             </span>
           )}
         </div>
