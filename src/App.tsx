@@ -111,7 +111,7 @@ export const AppContent: React.FC = () => {
     .find((chapter) => chapter.id === activeChapterId)?.readingLock;
 
   const rememberPrivateStory = () => {
-    if (!activeStory?.privateReading) return;
+    if (!activeStory?.privateReading || activeStory.listedWhileLocked) return;
     const id = activeStory.id;
     setPrivateStoryIds((previous) => {
       const ids = Array.isArray(previous) ? previous : [];
@@ -264,7 +264,10 @@ export const AppContent: React.FC = () => {
       <div className="flex-1">
         {userView === "home" && (
           <HomeView
-            stories={stories.filter((story) => !story.privateReading || (Array.isArray(privateStoryIds) && privateStoryIds.includes(story.id)))}
+            stories={stories.filter((story) =>
+              !story.privateReading || story.listedWhileLocked ||
+              (Array.isArray(privateStoryIds) && privateStoryIds.includes(story.id))
+            )}
             onSelectStory={handleSelectStory}
             onReadDirect={handleReadDirect}
           />
