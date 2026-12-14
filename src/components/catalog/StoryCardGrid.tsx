@@ -30,11 +30,11 @@ export function StoryCardGrid({ story, onSelectStory, onReadDirect, isBookmarked
           <img
             src={story.coverImage}
             alt=""
-            className="absolute inset-0 h-full w-full object-contain"
+            className="absolute inset-0 h-full w-full object-cover"
             loading="lazy"
           />
           {story.readingLock && (
-            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 text-white">
+            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25 text-white">
               <LockKeyhole aria-hidden="true" className="h-auto w-[28%] max-w-20 drop-shadow-md" strokeWidth={1.75} />
               <span id={lockDescriptionId} className="sr-only">Truyện có mật khẩu</span>
             </span>
