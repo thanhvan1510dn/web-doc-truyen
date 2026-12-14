@@ -7,6 +7,7 @@ interface Props {
   chapterLock?: ReadingLock;
   changing?: boolean;
   onBack?: () => void;
+  onStoryUnlock?: () => void;
   children: React.ReactNode;
 }
 
@@ -53,7 +54,7 @@ function PasswordPrompt({ lock, title, onUnlock, onBack }: {
   );
 }
 
-export function ReadingGate({ storyLock, chapterLock, changing, children, onBack }: Props) {
+export function ReadingGate({ storyLock, chapterLock, changing, children, onBack, onStoryUnlock }: Props) {
   const [, refresh] = useState(0);
   if (changing) {
     return <div className="px-4 py-10 text-center">
@@ -63,6 +64,10 @@ export function ReadingGate({ storyLock, chapterLock, changing, children, onBack
   }
   const lock = !hasReadingKey(storyLock) ? storyLock : !hasReadingKey(chapterLock) ? chapterLock : undefined;
   if (!lock) return <>{children}</>;
-  return <PasswordPrompt key={lock.id} lock={lock} title={lock === storyLock ? "Mở khóa truyện" : "Mở khóa chương"}
-    onUnlock={() => refresh((value) => value + 1)} onBack={onBack} />;
+  const unlockingStory = lock === storyLock;
+  return <PasswordPrompt key={lock.id} lock={lock} title={unlockingStory ? "Mở khóa truyện" : "Mở khóa chương"}
+    onUnlock={() => {
+      if (unlockingStory) onStoryUnlock?.();
+      refresh((value) => value + 1);
+    }} onBack={onBack} />;
 }

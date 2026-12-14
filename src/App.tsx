@@ -49,6 +49,7 @@ export const AppContent: React.FC = () => {
   // Stories list for user web (only active stories)
   const [stories, setStories] = useState<Story[]>([]);
   const [storiesLoaded, setStoriesLoaded] = useState(false);
+  const [privateStoryIds, setPrivateStoryIds] = useLocalStorage<string[]>("novels_private_story_ids_v1", []);
 
   // Reader Settings in localStorage
   const [readerSettings, setReaderSettings] = useLocalStorage<ReaderSettings>(
@@ -108,6 +109,25 @@ export const AppContent: React.FC = () => {
   const DetailView = activeStory?.privateReading ? PrivateStoryDetailView : StoryDetailView;
   const activeChapterLock = activeStory?.volumes.flatMap((volume) => volume.chapters)
     .find((chapter) => chapter.id === activeChapterId)?.readingLock;
+
+  const rememberPrivateStory = () => {
+    if (!activeStory?.privateReading) return;
+    const id = activeStory.id;
+    setPrivateStoryIds((previous) => {
+      const ids = Array.isArray(previous) ? previous : [];
+      return ids.includes(id) ? ids : [...ids, id];
+    });
+  };
+
+  const handleNavigateHome = () => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("story") || url.searchParams.has("chapter")) {
+      url.searchParams.delete("story");
+      url.searchParams.delete("chapter");
+      window.history.replaceState(window.history.state, "", url);
+    }
+    setUserView("home");
+  };
 
   const handleSelectStory = (storyId: string) => {
     setActiveStoryId(storyId);
@@ -233,7 +253,7 @@ export const AppContent: React.FC = () => {
       {userView !== "reader" && (
         <Navbar
           currentView={userView}
-          onNavigateHome={() => setUserView("home")}
+          onNavigateHome={handleNavigateHome}
           onNavigateAdmin={() => handleOpenAdmin("dashboard")}
           theme={readerSettings.theme}
           onThemeChange={(theme) => handleUpdateReaderSettings({ theme })}
@@ -244,7 +264,7 @@ export const AppContent: React.FC = () => {
       <div className="flex-1">
         {userView === "home" && (
           <HomeView
-            stories={stories.filter((story) => !story.privateReading)}
+            stories={stories.filter((story) => !story.privateReading || (Array.isArray(privateStoryIds) && privateStoryIds.includes(story.id)))}
             onSelectStory={handleSelectStory}
             onReadDirect={handleReadDirect}
           />
@@ -254,7 +274,8 @@ export const AppContent: React.FC = () => {
           <DetailView
             key={activeStory.id}
             story={activeStory}
-            onBack={() => setUserView("home")}
+            onBack={handleNavigateHome}
+            onStoryUnlock={rememberPrivateStory}
             onReadChapter={(chapterId) => handleReadDirect(activeStory.id, chapterId)}
           />
         )}
@@ -262,6 +283,7 @@ export const AppContent: React.FC = () => {
         {userView === "reader" && activeStory && (
           <ReadingGate storyLock={activeStory.readingLock} chapterLock={activeChapterLock}
             changing={!!activeStory.readingChange || (!!activeStory.privateReading && !activeStory.readingLock)}
+            onStoryUnlock={rememberPrivateStory}
             onBack={() => setUserView("story-detail")}>
             <ReaderView
               key={activeStory.id}
@@ -289,7 +311,7 @@ export const AppContent: React.FC = () => {
               {storiesLoaded ? "Không tìm thấy truyện này." : "Đang tải dữ liệu truyện..."}
             </p>
             {storiesLoaded && (
-              <button type="button" className="text-sm underline" onClick={() => setUserView("home")}>
+                <button type="button" className="text-sm underline" onClick={handleNavigateHome}>
                 Về trang chủ
               </button>
             )}

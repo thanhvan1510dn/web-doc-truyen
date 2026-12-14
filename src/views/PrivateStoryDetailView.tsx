@@ -46,12 +46,11 @@ function UnlockedStoryDetail({ story, lock, ...navigation }: Props & { lock: Rea
   </div>;
 }
 
-export function PrivateStoryDetailView(props: Props) {
-  const { story } = props;
+export function PrivateStoryDetailView({ story, onStoryUnlock, ...navigation }: Props & { onStoryUnlock?: () => void }) {
   const lock = story.readingLock;
   return (
-    <ReadingGate storyLock={lock} changing={!!story.readingChange || !lock}>
-      {lock && <UnlockedStoryDetail key={`${story.id}:${lock.id}`} {...props} lock={lock} />}
+    <ReadingGate storyLock={lock} changing={!!story.readingChange || !lock} onStoryUnlock={onStoryUnlock}>
+      {lock && <UnlockedStoryDetail key={`${story.id}:${lock.id}`} story={story} {...navigation} lock={lock} />}
     </ReadingGate>
   );
 }
